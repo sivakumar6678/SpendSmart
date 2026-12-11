@@ -1,8 +1,131 @@
-/* Dashboard.css - Most styles moved to Material UI Components */
-/* Keeping only specific overrides if needed */
+.ledger-shell { --sidebar-width: 244px; min-height: 100dvh; background: #FAF8F2; }
+.ledger-sidebar, .ledger-mobile-nav { background: #30283D !important; color: #FAF8F2 !important; }
+.ledger-sidebar { width: var(--sidebar-width); position: fixed; inset: 0 auto 0 0; overflow: auto; }
+.ledger-mobile-nav { width: min(285px, 85vw); }
+.ledger-navigation { padding: 25px 15px; }
+.ledger-navigation > .spend-brand { margin: 0 8px 29px; }
+.ledger-nav-group { margin: 18px 0; }
+.ledger-nav-group > p { margin: 0 10px 7px; font-size: .74rem; color: #CFC3DE; }
+.ledger-nav-group > a { display: flex; align-items: center; gap: 12px; padding: 8px 11px; min-height: 40px; border-radius: 9px; font-size: .9rem; color: #EDE6F3; }
+.ledger-nav-group > a:hover { background: #453951; }
+.ledger-nav-group > a.active { color: #30283D; background: #E8DFF7; font-weight: 700; }
+.ledger-nav-group > a small { margin-left: auto; background: #F7E3A9; color: #30283D; padding: 2px 8px; border-radius: 12px; }
+.ledger-main { margin-left: var(--sidebar-width); min-width: 0; }
+.ledger-topbar { min-height: 68px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px clamp(16px, 3.3vw, 46px); background: #fff; border-bottom: 1px solid #e4e9e1; }
+.ledger-topbar-title, .ledger-topbar-actions { display: flex; align-items: center; gap: 10px; }
+.ledger-topbar-title { font-weight: 700; color: #69508C; }
+.ledger-topbar .ledger-mobile-toggle { display: none; }
+.ledger-content { max-width: 1450px; padding: clamp(18px, 3.3vw, 46px); margin: 0 auto; }
+.ledger-heading { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 14px; margin-bottom: 24px; }
+.ledger-heading h1 { margin: 0; font-size: clamp(2rem, 3.8vw, 3rem); letter-spacing: -.065em; line-height: 1.06; }
+.ledger-heading p { margin: 7px 0 0; color: #665D6E; }
+.ledger-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ledger-controls .MuiTextField-root { background: #fff; min-width: 108px; }
+.ledger-controls input[type=number] { width: 76px; }
+.ledger-metrics, .ledger-columns { display: grid; gap: 16px; margin-bottom: 16px; }
+.ledger-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.ledger-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ledger-panel { border: 1px solid #DED7E5; background: #fff; padding: clamp(15px, 2vw, 24px); border-radius: 16px; min-width: 0; }
+.ledger-panel h2 { font-size: .98rem; margin: 0 0 12px; font-weight: 750; }
+.ledger-metrics .ledger-panel h2 { margin: 10px 0 4px; }
+.ledger-metrics .ledger-panel > strong { display: block; font-size: clamp(1.35rem, 2.55vw, 2.25rem); font-variant-numeric: tabular-nums; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.ledger-panel p { margin: 6px 0 0; color: #665D6E; font-size: .84rem; }
+.ledger-balance { background: #E8DFF7; border-color: #E8DFF7; color: #30283D; }
+.ledger-balance p { color: #514858; }
+.ledger-account-link:hover { border-color: #69508C; }
+.ledger-account-link p { display: flex; align-items: center; gap: 7px; }
+.ledger-breakdown { margin-top: 15px; }
+.ledger-breakdown > div:first-child { display: flex; justify-content: space-between; gap: 10px; font-size: .88rem; margin-bottom: 6px; }
+.ledger-track { background: #EEE8F3; border-radius: 8px; height: 7px; overflow: hidden; }
+.ledger-track > div { background: #9278B0; border-radius: 8px; height: 100%; }
+.ledger-row { display: flex; gap: 12px; align-items: center; min-height: 63px; padding-block: 8px; border-top: 1px solid #ecf0ea; }
+.ledger-row > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ledger-row > strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ledger-row small { display: block; color: #665D6E; font-size: .82rem; }
+.ledger-row-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #f7ebe3; color: #963b24; flex-shrink: 0; }
+.ledger-row-icon.income { background: #e6f1da; color: #2f6337; }
+a.ledger-row:hover { background: #FAF8F2; }
+@media (max-width: 920px) {
+  .ledger-sidebar { display: none; }
+  .ledger-main { margin-left: 0; }
+  .ledger-topbar .ledger-mobile-toggle { display: inline-flex; }
+  .ledger-topbar-title { margin-right: auto; }
+}
+@media (max-width: 600px) {
+  .ledger-columns { grid-template-columns: minmax(0, 1fr); }
+  .ledger-topbar-title { display: none; }
+  .ledger-row { gap: 7px; }
+  .ledger-row strong { font-size: .88rem; }
+}
+.ledger-details { display: grid; grid-template-columns: minmax(95px, max-content) 1fr; gap: 10px 16px; }
+.ledger-details dt { color: #665D6E; }
+.ledger-details dd { margin: 0; overflow-wrap: anywhere; }
+.ledger-content .MuiTableCell-root { font-size: .92rem; padding-block: 12px; }
 
-.chart-container {
-    position: relative;
-    height: 300px;
-    width: 100%;
+.ledger-category-chart { height: 210px; min-width: 0; }
+.ledger-chart-values { display: grid; gap: 6px; margin: 14px 0 0; padding: 0; list-style: none; }
+.ledger-chart-values li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid #ecf0ea; }
+.ledger-chart-values li > span { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.ledger-chart-values li > strong { white-space: nowrap; }
+.ledger-chart-values i { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
+
+.ledger-history-filters { margin-bottom: 16px; }
+.ledger-history-pages { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 10px; }
+.ledger-row-icon.transfer { color: #405e76; background: #eaf0f6; }
+
+/* Note-inspired surfaces keep financial status colors distinct. */
+.ledger-metrics .ledger-panel:nth-child(2) { background: var(--note-blue); }
+.ledger-metrics .ledger-panel:nth-child(3) { background: var(--note-peach); }
+.ledger-metrics .ledger-panel:nth-child(4) { background: var(--note-yellow); }
+.ledger-topbar { border-top: 4px solid var(--note-yellow); }
+
+/* Money-journal details shared with the public homepage. */
+.ledger-heading h1 { font-family: Georgia, serif; font-weight: 500; letter-spacing: -.04em; }
+.ledger-panel { border-radius: 5px 5px 20px 5px; }
+.ledger-metrics .ledger-panel { border-color: #b6a9c5; position: relative; }
+.ledger-metrics .ledger-panel h2 { font-family: monospace; text-transform: uppercase; letter-spacing: .07em; font-size: .78rem; }
+.ledger-metrics .ledger-panel > strong { font-weight: 600; }
+.ledger-balance { box-shadow: 4px 4px 0 #d4c8e5; }
+.ledger-topbar { border-top: 4px solid #F7E3A9; border-bottom: 1px solid #b6a9c5; }
+.ledger-panel h2 { color: #483360; }
+.ledger-row { border-top-style: dashed; }
+
+/* Shared interior money-journal treatment. */
+.ledger-journal-intro { display: flex; justify-content: space-between; align-items: center; gap: 26px; padding: 26px 30px; margin-bottom: 32px; border: 1px solid #b6a9c5; border-radius: 5px 5px 28px 5px; background: #f0ede4; }
+.ledger-journal-kicker { font: .7rem monospace; letter-spacing: .12em; color: #665d6e; }
+.ledger-journal-intro h2 { font: 400 clamp(1.7rem, 3vw, 2.65rem)/1.15 Georgia, serif; letter-spacing: -.035em; margin: 14px 0; }
+.ledger-journal-intro h2 em { color: #69508c; font-weight: 400; }
+.ledger-journal-intro p { color: #665d6e; line-height: 1.6; margin: 0 0 18px; }
+.ledger-heading { padding-bottom: 20px; border-bottom: 1px solid #b6a9c5; }
+.ledger-nav-group > p { font-family: monospace; letter-spacing: .12em; text-transform: uppercase; }
+.ledger-nav-group > a { border-radius: 4px 4px 14px 4px; }
+.ledger-nav-group > a.active { border-left: 3px solid #f2c94c; }
+.ledger-metrics .ledger-panel { background: #ddd0ee; }
+.ledger-metrics .ledger-panel:nth-child(2) { background: #c5e9f3; }
+.ledger-metrics .ledger-panel:nth-child(3) { background: #ead6c9; }
+.ledger-metrics .ledger-panel:nth-child(4) { background: #efedbd; }
+.ledger-content .MuiCard-root, .ledger-content .MuiPaper-elevation1 { border: 1px solid #d4cbdc; border-radius: 5px 5px 20px 5px; box-shadow: 0 4px 0 #e8dff733; }
+.ledger-content .MuiTypography-h4, .ledger-content .MuiTypography-h5 { font-family: Georgia, serif; font-weight: 500; color: #30283d; }
+.ledger-content .MuiTableCell-body { border-bottom-style: dashed; }
+.ledger-content .MuiTableRow-hover:hover { background: #faf6ee; }
+.ledger-content .MuiOutlinedInput-root { background: #fffdf9; }
+.ledger-panel h2 { letter-spacing: .015em; }
+.ledger-track { background: #eee8f3; }
+.ledger-track > div { background: #9278b0; }
+@media (max-width: 700px) {
+  .ledger-journal-intro { flex-direction: column; align-items: flex-start; padding: 22px; }
+  .ledger-journal-intro .journal-notes { flex-basis: 135px; align-self: center; }
+}
+
+.ledger-content .MuiTypography-h6 { color: #483360; }
+.ledger-content .MuiChip-colorDefault { background: #eee8f3; color: #483360; }
+.ledger-content .MuiTabs-root { border-bottom: 1px solid #b6a9c5; }
+.ledger-content .MuiTab-root { text-transform: none; }
+.ledger-content .MuiLinearProgress-colorPrimary { background-color: #e8dff7; }
+.ledger-content .MuiLinearProgress-barColorPrimary { background-color: #9278b0; }
+.ledger-content .MuiAccordion-root { border: 1px solid #ded7e5; box-shadow: none; }
+.ledger-content .MuiTableContainer-root { max-width: 100%; overflow-x: auto; }
+@media (max-width: 600px) {
+  .ledger-row { flex-wrap: wrap; }
+  .ledger-row > .ledger-controls { flex-basis: 100%; justify-content: flex-end; }
 }

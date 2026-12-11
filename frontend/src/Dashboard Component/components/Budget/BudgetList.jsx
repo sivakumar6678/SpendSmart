@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   Box,
   Typography,
@@ -20,7 +20,7 @@ import {
   Grid
 } from '@mui/material';
 import { Edit as EditIcon, Delete as DeleteIcon, Add as AddIcon } from '@mui/icons-material';
-import { useAppContext } from '../../context/AppContext';
+import { useAppContext } from '../../context/dashboardContext';
 import BudgetForm from './BudgetForm';
 import DeleteConfirmDialog from '../common/DeleteConfirmDialog';
 

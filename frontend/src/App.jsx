@@ -1,28 +1,31 @@
-import { BrowserRouter as Router, Routes, Route, useRoutes } from 'react-router-dom';
-import Dashboard from '../src/Dashboard Component';
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
 import './App.css'
 import HomeComponent from './Home Component';
-import AppContext from './Dashboard Component/context/AppContext';
-export function CustomRoutes() {
-  const element = useRoutes([
-    {
-      path: '/', element: <HomeComponent />
-    },
-    {
-      path: '/dashboard', element: <Dashboard />
-    },
-    {
-      path:'/app-content' ,element : <AppContext />
-    }
-  ]);
-  return element;
+import LoginComponent from './Login Component';
+
+const Dashboard = lazy(() => import('./Dashboard Component/index.jsx'));
+
+function ProtectedDashboard() {
+  if (!localStorage.getItem('token')) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return (
+    <Suspense fallback={<p role="status">Loading dashboard…</p>}>
+      <Dashboard />
+    </Suspense>
+  );
 }
+
 function App() {
   return (
-    <div>
-      {/* <h1>App Component</h1> */}
-      <CustomRoutes />
-    </div>
+    <Routes>
+      <Route path="/" element={<HomeComponent />} />
+      <Route path="/login" element={<LoginComponent />} />
+      <Route path="/dashboard/*" element={<ProtectedDashboard />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   )
 }
 

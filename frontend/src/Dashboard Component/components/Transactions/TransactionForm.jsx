@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import AccountSelect from '../../workspace/AccountSelect';
+import PropTypes from 'prop-types';
+import { useState } from 'react';
 import { 
   Dialog, 
   DialogTitle, 
@@ -13,17 +15,18 @@ import {
   Typography,
   Box
 } from '@mui/material';
-import { useAppContext } from '../../context/AppContext';
+import { useAppContext } from '../../context/dashboardContext';
 
-const TransactionForm = ({ open, onClose, transaction = null, type = 'expense' }) => {
+const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', onSaved = onClose }) => {
   const { updateTransaction, updateIncome } = useAppContext();
   const [formData, setFormData] = useState({
     category: transaction?.category || '',
     source: transaction?.source || '',
     amount: transaction?.amount || '',
     date: transaction?.date || new Date().toISOString().split('T')[0],
-    payment_method: transaction?.payment_method || 'Cash',
-    notes: transaction?.notes || ''
+    payment_method: transaction?.paymentMethod || transaction?.payment_method || 'Cash',
+    notes: transaction?.notes || '',
+    accountId: transaction?.accountId ?? ''
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -62,7 +65,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense' }
 
       const transactionData = {
         ...formData,
-        amount: parseFloat(formData.amount)
+        amount: String(formData.amount)
       };
 
       if (type === 'expense') {
@@ -71,7 +74,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense' }
         await updateIncome(transaction.id, transactionData);
       }
 
-      onClose();
+      onSaved();
     } catch (error) {
       setError(error.message);
     } finally {
@@ -118,6 +121,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense' }
       </DialogTitle>
       <DialogContent>
         <Box component="form" onSubmit={handleSubmit} sx={{ mt: 1 }}>
+          <AccountSelect value={formData.accountId} onChange={handleChange} />
           {type === 'expense' ? (
             <FormControl fullWidth margin="normal">
               <InputLabel id="category-label">Category</InputLabel>
@@ -129,7 +133,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense' }
                 label="Category"
                 required
               >
-                {expenseCategories.map(category => (
+                {[...new Set([...expenseCategories, formData.category].filter(Boolean))].map(category => (
                   <MenuItem key={category} value={category}>{category}</MenuItem>
                 ))}
               </Select>
@@ -145,7 +149,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense' }
                 label="Source"
                 required
               >
-                {incomeSources.map(source => (
+                {[...new Set([...incomeSources, formData.source].filter(Boolean))].map(source => (
                   <MenuItem key={source} value={source}>{source}</MenuItem>
                 ))}
               </Select>
@@ -186,7 +190,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense' }
               label="Payment Method"
               required
             >
-              {paymentMethods.map(method => (
+              {[...new Set([...paymentMethods, formData.payment_method].filter(Boolean))].map(method => (
                 <MenuItem key={method} value={method}>{method}</MenuItem>
               ))}
             </Select>
@@ -223,6 +227,14 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense' }
       </DialogActions>
     </Dialog>
   );
+};
+
+TransactionForm.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  onSaved: PropTypes.func,
+  transaction: PropTypes.shape({ id: PropTypes.number, accountId: PropTypes.number, category: PropTypes.string, source: PropTypes.string, date: PropTypes.string, amount: PropTypes.number, paymentMethod: PropTypes.string, payment_method: PropTypes.string, notes: PropTypes.string }),
+  type: PropTypes.oneOf(['income', 'expense']),
 };
 
 export default TransactionForm;

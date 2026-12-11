@@ -1,4 +1,10 @@
-import React, { useState, useEffect } from "react";
+import PropTypes from 'prop-types';
+import EntryDetails from '../workspace/EntryDetails';
+import AccountSelect from '../workspace/AccountSelect';
+import { useSearchParams } from 'react-router-dom';
+import AdvancedFilters from '../components/Transactions/AdvancedFilters';
+import { API_BASE_URL } from '../../services/api.js';
+import { useState, useEffect } from "react";
 import {
     TextField,
     Button,
@@ -27,6 +33,20 @@ import {
 } from '@mui/icons-material';
 
 const ExpenseForm = ({ onSuccess }) => {
+    const [params, setParams] = useSearchParams();
+    const showForm = params.get('new') === '1';
+    const setShowForm = (visible) => {
+        const next = new URLSearchParams(params);
+        if (visible) next.set('new', '1');
+        else next.delete('new');
+        setParams(next, { replace: true });
+    };
+    const viewEntry = (id) => {
+        const next = new URLSearchParams(params);
+        next.set('entry', id);
+        setParams(next);
+    };
+
     const [expense, setExpense] = useState({
         category: "",
         amount: "",
@@ -42,7 +62,6 @@ const ExpenseForm = ({ onSuccess }) => {
     const [recentExpenses, setRecentExpenses] = useState([]);
     const [totalMonthlyExpense, setTotalMonthlyExpense] = useState(0);
     const [totalAllTimeExpense, setTotalAllTimeExpense] = useState(0);
-    const [showForm, setShowForm] = useState(false);
     const [filters, setFilters] = useState({
         month: "",
         category: "",
@@ -59,7 +78,7 @@ const ExpenseForm = ({ onSuccess }) => {
         setLoading(true);
         try {
             const token = localStorage.getItem("token");
-            const response = await fetch("http://127.0.0.1:5000/api/add-expense", {
+            const response = await fetch(`${API_BASE_URL}/add-expense`, {
                 method: "POST",
                 headers: {
                     'Authorization': `Bearer ${token}`,
@@ -85,7 +104,7 @@ const ExpenseForm = ({ onSuccess }) => {
     const fetchUserExpenses = async () => {
         const token = localStorage.getItem("token");
         try {
-            const response = await fetch("http://127.0.0.1:5000/api/get-user-expenses", {
+            const response = await fetch(`${API_BASE_URL}/get-user-expenses`, {
                 method: "GET",
                 headers: { Authorization: `Bearer ${token}` },
             });
@@ -147,7 +166,7 @@ const ExpenseForm = ({ onSuccess }) => {
                     <Card sx={{ bgcolor: 'error.light', color: 'error.contrastText' }}>
                         <CardContent sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <Box>
-                                <Typography variant="h6">This Month's Expenses</Typography>
+                                <Typography variant="h6">This Month&apos;s Expenses</Typography>
                                 <Typography variant="h3" fontWeight="bold">
                                     ₹{totalMonthlyExpense.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                 </Typography>
@@ -193,6 +212,9 @@ const ExpenseForm = ({ onSuccess }) => {
                                                 {["Cash", "Card", "UPI", "Bank Transfer"].map(opt => <MenuItem key={opt} value={opt}>{opt}</MenuItem>)}
                                             </TextField>
                                         </Grid>
+                                        <Grid item xs={12} sm={6}>
+                                            <AccountSelect value={expense.accountId} onChange={handleChange} />
+                                        </Grid>
                                         <Grid item xs={12}>
                                             <TextField fullWidth label="Notes" name="notes" value={expense.notes} onChange={handleChange} multiline rows={2} />
                                         </Grid>
@@ -215,6 +237,8 @@ const ExpenseForm = ({ onSuccess }) => {
                                 <Button variant="outlined" startIcon={<ClearIcon />} onClick={clearFilters}>Clear Filters</Button>
                             </Box>
 
+                            <AdvancedFilters type="expense" onFilterResults={setRecentExpenses} onClear={() => setRecentExpenses(originalExpenses)} />
+                            <EntryDetails type="expense" onChange={async () => { await fetchUserExpenses(); await onSuccess?.(); }} />
                             <TableContainer>
                                 <Table>
                                     <TableHead>
@@ -224,23 +248,27 @@ const ExpenseForm = ({ onSuccess }) => {
                                             <TableCell>Method</TableCell>
                                             <TableCell>Notes</TableCell>
                                             <TableCell align="right">Amount</TableCell>
+                                            <TableCell>Actions</TableCell>
                                         </TableRow>
                                     </TableHead>
                                     <TableBody>
-                                        {recentExpenses.map((row, index) => (
-                                            <TableRow key={index} hover>
-                                                <TableCell>{new Date(row.date).toLocaleDateString()}</TableCell>
+                                        {recentExpenses.map((row) => (
+                                            <TableRow key={row.id} hover onClick={() => viewEntry(row.id)} sx={{ cursor: 'pointer' }}>
+                                                <TableCell>{new Date(`${row.date}T00:00:00`).toLocaleDateString()}</TableCell>
                                                 <TableCell><Chip label={row.category} color="primary" variant="outlined" size="small" /></TableCell>
                                                 <TableCell>{row.paymentMethod}</TableCell>
                                                 <TableCell sx={{ color: 'text.secondary', maxWidth: 200 }} noWrap>{row.notes}</TableCell>
                                                 <TableCell align="right" sx={{ fontWeight: 'bold', color: 'error.main' }}>
                                                     ₹{row.amount.toLocaleString('en-IN')}
                                                 </TableCell>
+                                                <TableCell>
+                                                    <Button onClick={event => { event.stopPropagation(); viewEntry(row.id); }}>Details</Button>
+                                                </TableCell>
                                             </TableRow>
                                         ))}
                                         {recentExpenses.length === 0 && (
                                             <TableRow>
-                                                <TableCell colSpan={5} align="center">No records found</TableCell>
+                                                <TableCell colSpan={6} align="center">No records found</TableCell>
                                             </TableRow>
                                         )}
                                     </TableBody>
@@ -256,6 +284,10 @@ const ExpenseForm = ({ onSuccess }) => {
             </Snackbar>
         </Box>
     );
+};
+
+ExpenseForm.propTypes = {
+  onSuccess: PropTypes.func,
 };
 
 export default ExpenseForm;

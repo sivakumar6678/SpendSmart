@@ -1,4 +1,4 @@
-import React from 'react';
+import PropTypes from 'prop-types';
 import {
   Dialog,
   DialogTitle,
@@ -26,12 +26,20 @@ const DeleteConfirmDialog = ({ open, onClose, onConfirm, title, content }) => {
         <Button onClick={onClose} color="primary">
           Cancel
         </Button>
-        <Button onClick={onConfirm} color="error" variant="contained" autoFocus>
+        <Button onClick={onConfirm} disabled={!onConfirm} color="error" variant="contained" autoFocus>
           Delete
         </Button>
       </DialogActions>
     </Dialog>
   );
+};
+
+DeleteConfirmDialog.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  onConfirm: PropTypes.func,
+  title: PropTypes.string.isRequired,
+  content: PropTypes.node.isRequired,
 };
 
 export default DeleteConfirmDialog;

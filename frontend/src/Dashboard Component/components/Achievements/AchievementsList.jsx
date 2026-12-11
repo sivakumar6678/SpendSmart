@@ -1,4 +1,3 @@
-import React from 'react';
 import {
   Box,
   Typography,
@@ -17,7 +16,7 @@ import {
   TrendingUp as TrendingUpIcon,
   CheckCircle as CheckCircleIcon
 } from '@mui/icons-material';
-import { useAppContext } from '../../context/AppContext';
+import { useAppContext } from '../../context/dashboardContext';
 
 const AchievementsList = () => {
   const { achievements, loading } = useAppContext();

@@ -11,14 +11,12 @@ import {
   CircularProgress
 } from '@mui/material';
 import {
-  TrendingUp as TrendingUpIcon,
-  TrendingDown as TrendingDownIcon,
   Warning as WarningIcon,
   Info as InfoIcon,
   Lightbulb as LightbulbIcon,
   CheckCircle as CheckCircleIcon
 } from '@mui/icons-material';
-import { useAppContext } from '../../context/AppContext';
+import { useAppContext } from '../../context/dashboardContext';
 
 const FinancialInsights = () => {
   const { insights, loading } = useAppContext();

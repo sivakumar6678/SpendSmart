@@ -1,281 +1,117 @@
-import React, { useState } from 'react';
+import PropTypes from 'prop-types';
+import { lazy, Suspense, useState } from 'react';
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Alert, Badge, Button, CircularProgress, Drawer, IconButton, Menu, MenuItem } from '@mui/material';
 import {
-  Box,
-  CssBaseline,
-  Drawer,
-  AppBar,
-  Toolbar,
-  List,
-  Typography,
-  Divider,
-  IconButton,
-  ListItem,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  Avatar,
-  Badge,
-  useTheme,
-  useMediaQuery,
-  Container
-} from '@mui/material';
-import {
-  Menu as MenuIcon,
-  Dashboard as DashboardIcon,
-  AccountBalanceWallet as IncomeIcon,
-  ShoppingCart as ExpenseIcon,
-  Person as ProfileIcon,
-  Logout as LogoutIcon,
-  Category as CategoryIcon,
-  EmojiEvents as AchievementsIcon,
-  Savings as SavingsIcon,
-  Insights as InsightsIcon,
-  Notifications as NotificationsIcon,
-  AccountBalance as BudgetIcon,
+  Add, AccountBalanceWalletOutlined, ArrowDownward, ArrowUpward, CategoryOutlined, EmojiEventsOutlined,
+  FlagOutlined, InsightsOutlined, Logout, Menu as MenuIcon, NotificationsOutlined, PersonOutline,
+  PieChartOutline, ReceiptLongOutlined, SavingsOutlined, SpaceDashboardOutlined,
 } from '@mui/icons-material';
-
-// Components
-import DashboardOverview from './components/DashboardOverview';
+import { AppProvider } from './context/AppContext';
+import { useAppContext } from './context/dashboardContext';
 import IncomeForm from './Income';
 import ExpenseForm from './Expense';
 import ProfileSection from './components/ProfileSection';
 import EditProfileSection from './components/EditProfileSection';
 import LogoutSection from './components/LogoutSection';
-import useDashboardData from './hooks/useDashboardData';
-
-// Feature Components
-import { AppProvider, useAppContext } from './context/AppContext';
-import BudgetList from './components/Budget/BudgetList';
-import SavingGoalList from './components/SavingGoals/SavingGoalList';
-import AchievementsList from './components/Achievements/AchievementsList';
-import FinancialInsights from './components/Insights/FinancialInsights';
+const Schedules = lazy(() => import('./workspace/Schedules'));
+const BudgetList = lazy(() => import('./components/Budget/BudgetList'));
+const SavingGoalList = lazy(() => import('./components/SavingGoals/SavingGoalList'));
+const AchievementsList = lazy(() => import('./components/Achievements/AchievementsList'));
+const FinancialInsights = lazy(() => import('./components/Insights/FinancialInsights'));
 import NotificationCenter from './components/Notifications/NotificationCenter';
-import CategoriesSection from './components/Categories/CategoriesSection';
+import Overview from './workspace/Overview';
+import Accounts from './workspace/Accounts';
+import Features from './workspace/Features';
+import { readFeatures } from './workspace/featurePreferences';
+import History from './workspace/History';
+import Brand from '../Brand';
+import './Dashboard.css';
 
-const drawerWidth = 280;
+const groups = [
+  { label: 'Workspace', items: [
+    ['', 'Overview', SpaceDashboardOutlined], ['accounts', 'Accounts', AccountBalanceWalletOutlined],
+    ['history', 'Transactions', ReceiptLongOutlined],
+    ['income', 'Income', ArrowDownward], ['expenses', 'Expenses', ArrowUpward], ['categories', 'Categories', CategoryOutlined],
+  ] },
+  { label: 'Planning', items: [
+    ['schedules', 'Recurring entries', ReceiptLongOutlined], ['budgets', 'Budgets', PieChartOutline], ['goals', 'Savings goals', SavingsOutlined],
+    ['reports', 'Reports', ReceiptLongOutlined], ['insights', 'Insights', InsightsOutlined],
+    ['achievements', 'Achievements', EmojiEventsOutlined],
+  ] },
+  { label: 'Account', items: [
+    ['notifications', 'Notifications', NotificationsOutlined], ['profile', 'Profile', PersonOutline], ['settings', 'Settings', MenuIcon], ['logout', 'Sign out', Logout],
+  ] },
+];
 
-function DashboardContent() {
-  const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+function DashboardContent({ features, setFeatures }) {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const { userData, loading, error, unreadNotifications, refreshData } = useAppContext();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [activeSection, setActiveSection] = useState('Dashboard');
-  const { userData, incomeData, expenseData, isLoading, error, updateUserData, refreshData } = useDashboardData();
-  const { unreadNotifications } = useAppContext();
+  const [entryMenu, setEntryMenu] = useState(null);
+  const [menuPath, setMenuPath] = useState('');
+  const overview = pathname.replace(/\/$/, '') === '/dashboard';
+  const nav = <nav aria-label="SpendSmart workspace" className="ledger-navigation">
+    <Brand to="/dashboard" onClick={() => setMobileOpen(false)} />
+    {groups.map(group => <div key={group.label} className="ledger-nav-group">
+      <p>{group.label}</p>
+      {group.items.filter(([path]) => features[path] !== false).map(([path, label, Icon]) => <NavLink key={label} end={!path}
+        to={path ? `/dashboard/${path}` : '/dashboard'} onClick={() => setMobileOpen(false)}>
+        <Icon fontSize="small" /><span>{label}</span>
+        {path === 'notifications' && unreadNotifications > 0 && <small>{Math.min(unreadNotifications, 99)}</small>}
+      </NavLink>)}
+    </div>)}
+  </nav>;
 
-  const handleDrawerToggle = () => {
-    setMobileOpen(!mobileOpen);
-  };
-
-  const handleSectionChange = (section) => {
-    setActiveSection(section);
-    if (isMobile) setMobileOpen(false);
-  };
-
-  const menuItems = [
-    { text: 'Dashboard', icon: <DashboardIcon />, section: 'Dashboard' },
-    { text: 'Profile', icon: <ProfileIcon />, section: 'Profile' },
-    { text: 'Income', icon: <IncomeIcon />, section: 'Income' },
-    { text: 'Expenses', icon: <ExpenseIcon />, section: 'Expenses' },
-    { type: 'divider' },
-    { text: 'Categories', icon: <CategoryIcon />, section: 'Categories' },
-    { text: 'Budgeting', icon: <BudgetIcon />, section: 'Budgeting' },
-    { text: 'Saving Goals', icon: <SavingsIcon />, section: 'Saving Goals' },
-    { text: 'Achievements', icon: <AchievementsIcon />, section: 'Achievements' },
-    { text: 'Insights', icon: <InsightsIcon />, section: 'Insights' },
-    { text: 'Notifications', icon: <NotificationsIcon />, section: 'NotificationCenter' },
-    { type: 'divider' },
-    { text: 'Logout', icon: <LogoutIcon />, section: 'Logout', color: 'error.main' },
-  ];
-
-  const drawer = (
-    <div>
-      <Toolbar sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', py: 2 }}>
-        <Typography variant="h5" fontWeight="bold" color="primary">
-          SpendSmart
-        </Typography>
-      </Toolbar>
-      <Divider />
-      <Box sx={{ p: 2, display: 'flex', alignItems: 'center', gap: 2 }}>
-        <Avatar
-          src={userData?.profilePic ? `http://127.0.0.1:5000/${userData.profilePic}` : undefined}
-          sx={{ width: 48, height: 48 }}
-        >
-          {userData?.fullName?.charAt(0)}
-        </Avatar>
-        <Box>
-          <Typography variant="subtitle1" fontWeight="600" noWrap>
-            {userData?.fullName || 'User'}
-          </Typography>
-          <Typography variant="caption" color="text.secondary" noWrap>
-            {userData?.email}
-          </Typography>
-        </Box>
-      </Box>
-      <Divider />
-      <List sx={{ px: 2 }}>
-        {menuItems.map((item, index) => {
-          if (item.type === 'divider') return <Divider key={index} sx={{ my: 1 }} />;
-
-          return (
-            <ListItem key={item.text} disablePadding sx={{ mb: 0.5 }}>
-              <ListItemButton
-                selected={activeSection === item.section}
-                onClick={() => handleSectionChange(item.section)}
-                sx={{
-                  borderRadius: '8px',
-                  '&.Mui-selected': {
-                    backgroundColor: 'primary.light',
-                    color: 'primary.contrastText',
-                    '& .MuiListItemIcon-root': { color: 'primary.contrastText' },
-                    '&:hover': { backgroundColor: 'primary.main' }
-                  }
-                }}
-              >
-                <ListItemIcon sx={{ color: item.color || 'inherit', minWidth: 40 }}>
-                  {item.section === 'NotificationCenter' ? (
-                    <Badge badgeContent={unreadNotifications} color="error" max={9}>
-                      {item.icon}
-                    </Badge>
-                  ) : (
-                    item.icon
-                  )}
-                </ListItemIcon>
-                <ListItemText
-                  primary={item.text}
-                  primaryTypographyProps={{
-                    fontWeight: activeSection === item.section ? 600 : 400,
-                    color: item.color || 'inherit'
-                  }}
-                />
-              </ListItemButton>
-            </ListItem>
-          );
-        })}
-      </List>
+  return <div className="ledger-shell">
+    <aside className="ledger-sidebar">{nav}</aside>
+    <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} PaperProps={{ className: 'ledger-mobile-nav' }}>{nav}</Drawer>
+    <div className="ledger-main">
+      <header className="ledger-topbar">
+        <IconButton className="ledger-mobile-toggle" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><MenuIcon /></IconButton>
+        <span className="ledger-topbar-title"><FlagOutlined fontSize="small" /> Personal finances</span>
+        <div className="ledger-topbar-actions">
+          <IconButton component={NavLink} to="/dashboard/notifications" aria-label="Notifications">
+            <Badge color="error" badgeContent={unreadNotifications}><NotificationsOutlined /></Badge>
+          </IconButton>
+          {overview && <Button variant="contained" startIcon={<Add />} onClick={event => { setEntryMenu(event.currentTarget); setMenuPath(pathname); }}>New transaction</Button>}
+          <Menu anchorEl={entryMenu} open={Boolean(entryMenu) && menuPath === pathname} onClose={() => setEntryMenu(null)}>
+            <MenuItem component={NavLink} to="/dashboard/income?new=1" onClick={() => setEntryMenu(null)}>Add income</MenuItem>
+            <MenuItem component={NavLink} to="/dashboard/expenses?new=1" onClick={() => setEntryMenu(null)}>Add expense</MenuItem>
+          </Menu>
+        </div>
+      </header>
+      <main className="ledger-content">
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+        <Suspense fallback={<CircularProgress aria-label="Loading page" />}><Routes>
+          <Route index element={<Overview />} />
+          <Route path="settings" element={<Features features={features} onChange={setFeatures} />} />
+          <Route path="accounts" element={<Accounts />} />
+          <Route path="history" element={<History />} />
+          <Route path="income" element={<IncomeForm onSuccess={refreshData} />} />
+          <Route path="expenses" element={<ExpenseForm onSuccess={refreshData} />} />
+          <Route path="categories" element={features.categories ? <Overview key="categories" view="categories" /> : <Navigate replace to="/dashboard/settings" />} />
+          <Route path="schedules" element={features.schedules ? <Schedules /> : <Navigate replace to="/dashboard/settings" />} />
+          <Route path="budgets" element={features.budgets ? <BudgetList /> : <Navigate replace to="/dashboard/settings" />} />
+          <Route path="goals" element={features.goals ? <SavingGoalList /> : <Navigate replace to="/dashboard/settings" />} />
+          <Route path="reports" element={features.reports ? <Overview key="report" view="report" /> : <Navigate replace to="/dashboard/settings" />} />
+          <Route path="insights" element={features.insights ? <FinancialInsights /> : <Navigate replace to="/dashboard/settings" />} />
+          <Route path="achievements" element={features.achievements ? <AchievementsList /> : <Navigate replace to="/dashboard/settings" />} />
+          <Route path="notifications" element={<NotificationCenter />} />
+          <Route path="profile" element={userData ? <ProfileSection userData={userData} onEditProfile={() => navigate('/dashboard/profile/edit')} /> : loading ? <CircularProgress /> : null} />
+          <Route path="profile/edit" element={userData ? <EditProfileSection userData={userData} onUpdateProfile={async () => { await refreshData(); navigate('/dashboard/profile', { replace: true }); }} onCancel={() => navigate('/dashboard/profile')} /> : loading ? <CircularProgress /> : null} />
+          <Route path="logout" element={<LogoutSection onCancel={() => navigate('/dashboard')} />} />
+          <Route path="*" element={<Navigate replace to="/dashboard" />} />
+        </Routes></Suspense>
+      </main>
     </div>
-  );
-
-  const renderContent = () => {
-    if (isLoading) return <Box p={4} textAlign="center"><Typography>Loading...</Typography></Box>;
-    if (error) return <Box p={4} textAlign="center" color="error.main"><Typography>Error: {error}</Typography></Box>;
-
-    switch (activeSection) {
-      case 'Dashboard':
-        return <DashboardOverview incomeData={incomeData} expenseData={expenseData} />;
-      case 'Income':
-        return <IncomeForm onSuccess={refreshData} />;
-      case 'Expenses':
-        return <ExpenseForm onSuccess={refreshData} />;
-      case 'Profile':
-        return <ProfileSection userData={userData} onEditProfile={() => setActiveSection('EditProfile')} />;
-      case 'EditProfile':
-        return <EditProfileSection userData={userData} onUpdateProfile={refreshData} onCancel={() => setActiveSection('Profile')} />;
-      case 'Logout':
-        return <LogoutSection onCancel={() => setActiveSection('Dashboard')} />;
-      case 'Categories':
-        return <CategoriesSection />;
-      case 'Budgeting':
-        return <BudgetList />;
-      case 'Saving Goals':
-        return <SavingGoalList />;
-      case 'Achievements':
-        return <AchievementsList />;
-      case 'Insights':
-        return <FinancialInsights />;
-      case 'NotificationCenter':
-        return <NotificationCenter />;
-      default:
-        return <DashboardOverview incomeData={incomeData} expenseData={expenseData} />;
-    }
-  };
-
-  return (
-    <Box sx={{ display: 'flex', height: '100vh', bgcolor: 'background.default' }}>
-      <CssBaseline />
-      <AppBar
-        position="fixed"
-        sx={{
-          width: { md: `calc(100% - ${drawerWidth}px)` },
-          ml: { md: `${drawerWidth}px` },
-          bgcolor: 'background.paper',
-          color: 'text.primary',
-          boxShadow: 'none',
-          borderBottom: '1px solid',
-          borderColor: 'divider'
-        }}
-      >
-        <Toolbar>
-          <IconButton
-            color="inherit"
-            aria-label="open drawer"
-            edge="start"
-            onClick={handleDrawerToggle}
-            sx={{ mr: 2, display: { md: 'none' } }}
-          >
-            <MenuIcon />
-          </IconButton>
-          <Typography variant="h6" noWrap component="div" sx={{ flexGrow: 1 }}>
-            {activeSection === 'NotificationCenter' ? 'Notifications' : activeSection}
-          </Typography>
-          <IconButton
-            color="inherit"
-            onClick={() => handleSectionChange('NotificationCenter')}
-          >
-            <Badge badgeContent={unreadNotifications} color="error" max={9}>
-              <NotificationsIcon />
-            </Badge>
-          </IconButton>
-        </Toolbar>
-      </AppBar>
-      <Box
-        component="nav"
-        sx={{ width: { md: drawerWidth }, flexShrink: { md: 0 } }}
-        aria-label="mailbox folders"
-      >
-        {/* Mobile Drawer */}
-        <Drawer
-          variant="temporary"
-          open={mobileOpen}
-          onClose={handleDrawerToggle}
-          ModalProps={{ keepMounted: true }}
-          sx={{
-            display: { xs: 'block', md: 'none' },
-            '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth },
-          }}
-        >
-          {drawer}
-        </Drawer>
-        {/* Desktop Drawer */}
-        <Drawer
-          variant="permanent"
-          sx={{
-            display: { xs: 'none', md: 'block' },
-            '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth, borderRight: '1px solid rgba(0,0,0,0.08)' },
-          }}
-          open
-        >
-          {drawer}
-        </Drawer>
-      </Box>
-      <Box
-        component="main"
-        sx={{ flexGrow: 1, p: 3, width: { md: `calc(100% - ${drawerWidth}px)` }, overflow: 'auto' }}
-      >
-        <Toolbar />
-        <Container maxWidth="xl">
-          {renderContent()}
-        </Container>
-      </Box>
-    </Box>
-  );
+  </div>;
 }
 
-function Dashboard() {
-  return (
-    <AppProvider>
-      <DashboardContent />
-    </AppProvider>
-  );
-}
+DashboardContent.propTypes = { features: PropTypes.object.isRequired, setFeatures: PropTypes.func.isRequired };
 
-export default Dashboard;
+export default function Dashboard() {
+  const [features, setFeatures] = useState(readFeatures);
+  return <AppProvider features={features}><DashboardContent features={features} setFeatures={setFeatures} /></AppProvider>;
+}

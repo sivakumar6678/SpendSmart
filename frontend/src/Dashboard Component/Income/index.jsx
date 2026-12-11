@@ -1,6 +1,13 @@
-import React, { useState, useEffect } from "react";
+import PropTypes from 'prop-types';
+import EntryDetails from '../workspace/EntryDetails';
+import AccountSelect from '../workspace/AccountSelect';
+import { useSearchParams } from 'react-router-dom';
+import AdvancedFilters from '../components/Transactions/AdvancedFilters';
+import { API_BASE_URL } from '../../services/api.js';
+import { useState, useEffect } from "react";
 import {
     TextField,
+    Autocomplete,
     Button,
     MenuItem,
     Typography,
@@ -14,24 +21,33 @@ import {
     TableContainer,
     TableHead,
     TableRow,
-    Paper,
     Snackbar,
     Alert,
     InputAdornment,
     Chip,
-    IconButton,
     Collapse
 } from '@mui/material';
 import {
     Add as AddIcon,
-    FilterList as FilterListIcon,
     Clear as ClearIcon,
     AttachMoney as MoneyIcon,
-    DateRange as DateIcon,
-    Description as NoteIcon
 } from '@mui/icons-material';
 
 const IncomeForm = ({ onSuccess }) => {
+    const [params, setParams] = useSearchParams();
+    const showForm = params.get('new') === '1';
+    const setShowForm = (visible) => {
+        const next = new URLSearchParams(params);
+        if (visible) next.set('new', '1');
+        else next.delete('new');
+        setParams(next, { replace: true });
+    };
+    const viewEntry = (id) => {
+        const next = new URLSearchParams(params);
+        next.set('entry', id);
+        setParams(next);
+    };
+
     const [income, setIncome] = useState({
         source: "",
         amount: "",
@@ -48,7 +64,6 @@ const IncomeForm = ({ onSuccess }) => {
     const [recentIncome, setRecentIncome] = useState([]);
     const [totalMonthlyIncome, setTotalMonthlyIncome] = useState(0);
     const [totalAllTimeIncome, setTotalAllTimeIncome] = useState(0);
-    const [showForm, setShowForm] = useState(false);
     const [filters, setFilters] = useState({
         month: '',
         category: '',
@@ -70,16 +85,16 @@ const IncomeForm = ({ onSuccess }) => {
         setLoading(true);
         try {
             const token = localStorage.getItem('token');
-            const response = await fetch('http://127.0.0.1:5000/api/add-income', {
+            const response = await fetch(`${API_BASE_URL}/add-income`, {
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${token}`,
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify(income),
+                body: JSON.stringify({ ...income, source: income.source.trim() }),
             });
 
-            if (!response.ok) throw new Error('Failed to add income');
+            if (!response.ok) { const failure = await response.json(); throw new Error(failure.error || failure.message || 'Failed to add income'); }
 
             setMessage("Income added successfully!");
             setSeverity("success");
@@ -106,7 +121,7 @@ const IncomeForm = ({ onSuccess }) => {
     const fetchUserIncome = async () => {
         try {
             const token = localStorage.getItem('token');
-            const response = await fetch('http://127.0.0.1:5000/api/get-user-income', {
+            const response = await fetch(`${API_BASE_URL}/get-user-income`, {
                 method: 'GET',
                 headers: {
                     'Authorization': `Bearer ${token}`,
@@ -173,7 +188,7 @@ const IncomeForm = ({ onSuccess }) => {
                     <Card sx={{ bgcolor: 'success.light', color: 'success.contrastText' }}>
                         <CardContent sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <Box>
-                                <Typography variant="h6">This Month's Income</Typography>
+                                <Typography variant="h6">This Month&apos;s Income</Typography>
                                 <Typography variant="h3" fontWeight="bold">
                                     ₹{totalMonthlyIncome.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                 </Typography>
@@ -202,11 +217,10 @@ const IncomeForm = ({ onSuccess }) => {
                                 <Box component="form" onSubmit={handleSubmit} sx={{ mb: 4, p: 2, bgcolor: 'background.default', borderRadius: 2 }}>
                                     <Grid container spacing={2}>
                                         <Grid item xs={12} md={6}>
-                                            <TextField select fullWidth label="Source" name="source" value={income.source} onChange={handleChange} required>
-                                                {["Salary", "From Person", "Freelance", "Business", "Investments", "Gift", "Bonus", "Other"].map(opt => (
-                                                    <MenuItem key={opt} value={opt}>{opt}</MenuItem>
-                                                ))}
-                                            </TextField>
+                                            <Autocomplete freeSolo options={[...new Set(['Salary', 'Freelance', 'Business', 'Rental income', 'Interest', 'Dividends', 'Pension', 'Bonus', 'Gift', 'Refund', 'From Person', ...originalIncome.map(item => item.source)])]}
+                                                inputValue={income.source}
+                                                onInputChange={(_event, source) => setIncome(old => ({ ...old, source }))}
+                                                renderInput={props => <TextField {...props} required label="Income source" helperText="Choose a source or type your own, such as Salary — Company A." />} />
                                         </Grid>
                                         <Grid item xs={12} md={6}>
                                             <TextField fullWidth label="Amount" name="amount" type="number" value={income.amount} onChange={handleChange} required InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }} />
@@ -218,6 +232,9 @@ const IncomeForm = ({ onSuccess }) => {
                                             <TextField select fullWidth label="Payment Method" name="paymentMethod" value={income.paymentMethod} onChange={handleChange}>
                                                 {["Bank Transfer", "Cash", "Check"].map(opt => <MenuItem key={opt} value={opt}>{opt}</MenuItem>)}
                                             </TextField>
+                                        </Grid>
+                                        <Grid item xs={12} sm={6}>
+                                            <AccountSelect value={income.accountId} onChange={handleChange} />
                                         </Grid>
                                         <Grid item xs={12}>
                                             <TextField fullWidth label="Notes" name="notes" value={income.notes} onChange={handleChange} multiline rows={2} />
@@ -241,6 +258,8 @@ const IncomeForm = ({ onSuccess }) => {
                                 <Button variant="outlined" startIcon={<ClearIcon />} onClick={handleResetFilters}>Clear Filters</Button>
                             </Box>
 
+                            <AdvancedFilters type="income" onFilterResults={setRecentIncome} onClear={() => setRecentIncome(originalIncome)} />
+                            <EntryDetails type="income" onChange={async () => { await fetchUserIncome(); await onSuccess?.(); }} />
                             <TableContainer>
                                 <Table>
                                     <TableHead>
@@ -250,23 +269,27 @@ const IncomeForm = ({ onSuccess }) => {
                                             <TableCell>Method</TableCell>
                                             <TableCell>Notes</TableCell>
                                             <TableCell align="right">Amount</TableCell>
+                                            <TableCell>Actions</TableCell>
                                         </TableRow>
                                     </TableHead>
                                     <TableBody>
-                                        {recentIncome.map((row, index) => (
-                                            <TableRow key={index} hover>
-                                                <TableCell>{new Date(row.date).toLocaleDateString()}</TableCell>
+                                        {recentIncome.map((row) => (
+                                            <TableRow key={row.id} hover onClick={() => viewEntry(row.id)} sx={{ cursor: 'pointer' }}>
+                                                <TableCell>{new Date(`${row.date}T00:00:00`).toLocaleDateString()}</TableCell>
                                                 <TableCell><Chip label={row.source} color="success" variant="outlined" size="small" /></TableCell>
                                                 <TableCell>{row.paymentMethod}</TableCell>
-                                                <TableCell sx={{ color: 'text.secondary', maxWidth: 200 }} noWrap>{row.notes}</TableCell>
+                                                <TableCell sx={{ color: 'text.secondary', maxWidth: 200, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{row.notes}</TableCell>
                                                 <TableCell align="right" sx={{ fontWeight: 'bold', color: 'success.main' }}>
                                                     ₹{row.amount.toLocaleString('en-IN')}
+                                                </TableCell>
+                                                <TableCell>
+                                                    <Button onClick={event => { event.stopPropagation(); viewEntry(row.id); }}>Details</Button>
                                                 </TableCell>
                                             </TableRow>
                                         ))}
                                         {recentIncome.length === 0 && (
                                             <TableRow>
-                                                <TableCell colSpan={5} align="center">No records found</TableCell>
+                                                <TableCell colSpan={6} align="center">No records found</TableCell>
                                             </TableRow>
                                         )}
                                     </TableBody>
@@ -282,6 +305,10 @@ const IncomeForm = ({ onSuccess }) => {
             </Snackbar>
         </Box>
     );
+};
+
+IncomeForm.propTypes = {
+  onSuccess: PropTypes.func,
 };
 
 export default IncomeForm;

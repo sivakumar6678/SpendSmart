@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import PropTypes from 'prop-types';
+import { useState } from 'react';
 import { 
   Dialog, 
   DialogTitle, 
@@ -13,7 +14,7 @@ import {
   Typography,
   Box
 } from '@mui/material';
-import { useAppContext } from '../../context/AppContext';
+import { useAppContext } from '../../context/dashboardContext';
 
 const BudgetForm = ({ open, onClose, budget = null }) => {
   const { addBudget, updateBudget } = useAppContext();
@@ -171,6 +172,12 @@ const BudgetForm = ({ open, onClose, budget = null }) => {
       </DialogActions>
     </Dialog>
   );
+};
+
+BudgetForm.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  budget: PropTypes.shape({ id: PropTypes.number, category: PropTypes.string, amount: PropTypes.number, month: PropTypes.number, year: PropTypes.number }),
 };
 
 export default BudgetForm;
