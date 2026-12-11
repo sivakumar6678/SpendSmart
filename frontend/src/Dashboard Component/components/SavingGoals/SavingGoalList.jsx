@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   Box,
   Typography,
@@ -20,7 +20,7 @@ import {
   CheckCircle as CheckCircleIcon,
   AccessTime as AccessTimeIcon
 } from '@mui/icons-material';
-import { useAppContext } from '../../context/AppContext';
+import { useAppContext } from '../../context/dashboardContext';
 import SavingGoalForm from './SavingGoalForm';
 import DeleteConfirmDialog from '../common/DeleteConfirmDialog';
 
@@ -98,7 +98,7 @@ const SavingGoalList = () => {
       {savingGoals.length === 0 ? (
         <Paper sx={{ p: 3, textAlign: 'center' }}>
           <Typography variant="body1" color="textSecondary">
-            You don't have any saving goals yet.
+            You don&apos;t have any saving goals yet.
           </Typography>
           <Button
             variant="outlined"

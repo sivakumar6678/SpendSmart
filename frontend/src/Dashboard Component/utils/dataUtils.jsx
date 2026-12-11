@@ -25,7 +25,7 @@ export const aggregateIncomeByCategory = (incomeData) => {
   }, {});
 
   incomeData?.recentIncome.forEach((income) => {
-    if (income.source && categoryTotals.hasOwnProperty(income.source)) {
+    if (income.source && Object.hasOwn(categoryTotals, income.source)) {
       categoryTotals[income.source] += income.amount;
     }
   });
@@ -56,7 +56,7 @@ export const aggregateExpensesByCategory = (expenseData) => {
   }, {});
 
   expenseData?.recentExpenses.forEach((expense) => {
-    if (expense.category && categoryTotals.hasOwnProperty(expense.category)) {
+    if (expense.category && Object.hasOwn(categoryTotals, expense.category)) {
       categoryTotals[expense.category] += expense.amount;
     }
   });

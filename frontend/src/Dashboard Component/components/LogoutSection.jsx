@@ -1,27 +1,42 @@
-import React from 'react';
-import { Typography, Box, Button } from '@mui/material';
+import { useState } from 'react';
+import { apiService } from '../../services/api';
+import PropTypes from 'prop-types';
+import { Typography, Box, Button, Alert } from '@mui/material';
 
 const LogoutSection = ({ onCancel }) => {
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    window.location.href = '/';
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const handleLogout = async () => {
+    setPending(true);
+    setError('');
+    try {
+      await apiService.post('/logout', {});
+      localStorage.removeItem('token');
+      window.location.href = '/';
+    } catch (error) { setError(error.message); }
+    finally { setPending(false); }
   };
 
   return (
     <Box sx={{ textAlign: 'center', mt: 3 }}>
+      {error && <Alert severity="error">{error}</Alert>}
       <Typography variant="h6" sx={{ mb: 2 }}>
         Are you sure you want to logout?
       </Typography>
       <Box sx={{ display: 'flex', justifyContent: 'center', gap: 2 }}>
-        <Button variant="contained" onClick={handleLogout} color="error">
+        <Button variant="contained" onClick={handleLogout} disabled={pending} color="error">
           Yes
         </Button>
-        <Button variant="contained" onClick={onCancel}>
+        <Button variant="contained" onClick={onCancel} disabled={pending}>
           No
         </Button>
       </Box>
     </Box>
   );
+};
+
+LogoutSection.propTypes = {
+  onCancel: PropTypes.func.isRequired,
 };
 
 export default LogoutSection;

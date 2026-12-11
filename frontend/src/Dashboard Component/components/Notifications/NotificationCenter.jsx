@@ -5,14 +5,12 @@ import {
   IconButton,
   Badge,
   Menu,
-  MenuItem,
   List,
   ListItem,
   ListItemText,
   ListItemIcon,
   Divider,
   Button,
-  Paper
 } from '@mui/material';
 import {
   Notifications as NotificationsIcon,
@@ -23,7 +21,7 @@ import {
   Lightbulb as LightbulbIcon,
   EmojiEvents as AchievementIcon
 } from '@mui/icons-material';
-import { useAppContext } from '../../context/AppContext';
+import { useAppContext } from '../../context/dashboardContext';
 
 const NotificationCenter = () => {
   const { notifications, unreadNotifications, markNotificationsAsRead } = useAppContext();

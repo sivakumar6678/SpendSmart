@@ -1,4 +1,4 @@
-import React from 'react';
+import PropTypes from 'prop-types';
 import {
   Typography,
   Box,
@@ -13,16 +13,41 @@ import {
   TableHead,
   TableRow,
   Chip,
-  useTheme
+  Skeleton,
+  Avatar
 } from '@mui/material';
+import {
+  TrendingUp as TrendingUpIcon,
+  TrendingDown as TrendingDownIcon,
+  AccountBalance as AccountBalanceIcon,
+  Savings as SavingsIcon
+} from '@mui/icons-material';
 import { Bar, Doughnut } from 'react-chartjs-2';
-import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, ArcElement, Title, Tooltip, Legend } from 'chart.js';
+import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, ArcElement, LineElement, PointElement, Title, Tooltip, Legend } from 'chart.js';
 
 // Register Chart.js components
-ChartJS.register(CategoryScale, LinearScale, BarElement, ArcElement, Title, Tooltip, Legend);
+ChartJS.register(CategoryScale, LinearScale, BarElement, ArcElement, LineElement, PointElement, Title, Tooltip, Legend);
 
-const DashboardOverview = ({ incomeData, expenseData }) => {
-  const theme = useTheme();
+const DashboardOverview = ({ incomeData, expenseData, userData, isLoading }) => {
+
+  // Calculate summary statistics
+  const calculateStats = () => {
+    const totalIncome = incomeData?.totalIncome || 0;
+    const totalExpenses = expenseData?.totalExpenses || 0;
+    const monthlyIncome = incomeData?.totalMonthlyIncome || 0;
+    const monthlyExpenses = expenseData?.totalMonthlyExpenses || 0;
+    const balance = userData?.accountBalance ?? totalIncome - totalExpenses;
+    const savingsRate = monthlyIncome > 0 ? ((monthlyIncome - monthlyExpenses) / monthlyIncome) * 100 : 0;
+
+    return {
+      balance,
+      monthlyIncome,
+      monthlyExpenses,
+      savingsRate
+    };
+  };
+
+  const stats = calculateStats();
 
   // Helper function to process data
   const aggregateData = (data, categoryKey, amountKey = 'amount') => {
@@ -68,6 +93,53 @@ const DashboardOverview = ({ incomeData, expenseData }) => {
     }
   };
 
+  // Stats Card Component
+  const StatCard = ({ title, value, subtitle, icon: Icon, color, trend }) => (
+    <Card sx={{ height: '100%' }}>
+      <CardContent>
+        <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
+          <Box>
+            <Typography color="textSecondary" gutterBottom variant="overline">
+              {title}
+            </Typography>
+            <Typography variant="h4" component="div" sx={{ fontWeight: 'bold' }}>
+              {isLoading ? <Skeleton width={120} /> : value}
+            </Typography>
+            {trend && (
+              <Box sx={{ display: 'flex', alignItems: 'center', mt: 1 }}>
+                {trend > 0 ? (
+                  <TrendingUpIcon sx={{ color: 'success.main', fontSize: 16, mr: 0.5 }} />
+                ) : (
+                  <TrendingDownIcon sx={{ color: 'error.main', fontSize: 16, mr: 0.5 }} />
+                )}
+                <Typography variant="caption" color={trend > 0 ? 'success.main' : 'error.main'}>
+                  {Math.abs(trend)}% from last month
+                </Typography>
+              </Box>
+            )}
+            {subtitle && (
+              <Typography variant="caption" color="textSecondary" sx={{ mt: 0.5, display: 'block' }}>
+                {subtitle}
+              </Typography>
+            )}
+          </Box>
+          <Avatar sx={{ bgcolor: `${color}.light`, color: `${color}.dark` }}>
+            <Icon />
+          </Avatar>
+        </Box>
+      </CardContent>
+    </Card>
+  );
+
+  StatCard.propTypes = {
+    title: PropTypes.string,
+    value: PropTypes.node,
+    subtitle: PropTypes.node,
+    icon: PropTypes.elementType,
+    color: PropTypes.string,
+    trend: PropTypes.number,
+  };
+
   const RecentTransactionsTable = ({ data, type }) => (
     <TableContainer>
       <Table size="small">
@@ -105,9 +177,47 @@ const DashboardOverview = ({ incomeData, expenseData }) => {
     </TableContainer>
   );
 
+  RecentTransactionsTable.propTypes = {
+    data: PropTypes.arrayOf(PropTypes.object),
+    type: PropTypes.oneOf(['income', 'expense']),
+  };
+
   return (
     <Grid container spacing={3}>
-      {/* Stats Cards Row could go here if we calculated totals passed down */}
+      {/* Summary Stats Cards */}
+      <Grid item xs={12} sm={6} md={3}>
+        <StatCard
+          title="Current Balance"
+          value={`₹${stats.balance.toLocaleString()}`}
+          icon={AccountBalanceIcon}
+          color="primary"
+        />
+      </Grid>
+      <Grid item xs={12} sm={6} md={3}>
+        <StatCard
+          title="Monthly Income"
+          value={`₹${stats.monthlyIncome.toLocaleString()}`}
+          icon={TrendingUpIcon}
+          color="success"
+        />
+      </Grid>
+      <Grid item xs={12} sm={6} md={3}>
+        <StatCard
+          title="Monthly Expenses"
+          value={`₹${stats.monthlyExpenses.toLocaleString()}`}
+          icon={TrendingDownIcon}
+          color="error"
+        />
+      </Grid>
+      <Grid item xs={12} sm={6} md={3}>
+        <StatCard
+          title="Savings Rate"
+          value={`${stats.savingsRate.toFixed(1)}%`}
+          subtitle={stats.savingsRate >= 20 ? 'Great job!' : 'Try to save at least 20%'}
+          icon={SavingsIcon}
+          color="info"
+        />
+      </Grid>
 
       {/* Income Section */}
       <Grid item xs={12} lg={6}>
@@ -115,7 +225,11 @@ const DashboardOverview = ({ incomeData, expenseData }) => {
           <CardHeader title="Income Overview" titleTypographyProps={{ variant: 'h6' }} />
           <CardContent>
             <Box height={300} mb={3}>
-              <Bar data={incomeChartData} options={chartOptions} />
+              {isLoading ? (
+                <Skeleton variant="rectangular" height={300} />
+              ) : (
+                <Bar data={incomeChartData} options={chartOptions} />
+              )}
             </Box>
             <Typography variant="subtitle2" gutterBottom>Recent Income</Typography>
             <RecentTransactionsTable data={incomeData?.recentIncome} type="income" />
@@ -129,7 +243,11 @@ const DashboardOverview = ({ incomeData, expenseData }) => {
           <CardHeader title="Expense Overview" titleTypographyProps={{ variant: 'h6' }} />
           <CardContent>
             <Box height={300} mb={3} display="flex" justifyContent="center">
-              <Doughnut data={expenseChartData} options={chartOptions} />
+              {isLoading ? (
+                <Skeleton variant="circular" width={300} height={300} />
+              ) : (
+                <Doughnut data={expenseChartData} options={chartOptions} />
+              )}
             </Box>
             <Typography variant="subtitle2" gutterBottom>Recent Expenses</Typography>
             <RecentTransactionsTable data={expenseData?.recentExpenses} type="expense" />
@@ -138,6 +256,13 @@ const DashboardOverview = ({ incomeData, expenseData }) => {
       </Grid>
     </Grid>
   );
+};
+
+DashboardOverview.propTypes = {
+  incomeData: PropTypes.shape({ totalIncome: PropTypes.number, totalMonthlyIncome: PropTypes.number, recentIncome: PropTypes.arrayOf(PropTypes.object) }),
+  expenseData: PropTypes.shape({ totalExpenses: PropTypes.number, totalMonthlyExpenses: PropTypes.number, recentExpenses: PropTypes.arrayOf(PropTypes.object) }),
+  userData: PropTypes.shape({ accountBalance: PropTypes.number }),
+  isLoading: PropTypes.bool,
 };
 
 export default DashboardOverview;

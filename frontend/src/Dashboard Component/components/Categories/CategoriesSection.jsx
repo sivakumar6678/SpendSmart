@@ -1,13 +1,10 @@
-import React from 'react';
-import { useAppContext } from '../../context/AppContext';
+import { useAppContext } from '../../context/dashboardContext';
 import {
     Box,
     Typography,
     Paper,
     Grid,
     LinearProgress,
-    Card,
-    CardContent,
     Chip,
 } from '@mui/material';
 import { Doughnut } from 'react-chartjs-2';

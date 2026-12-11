@@ -1,10 +1,10 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import PropTypes from 'prop-types';
+import { useCallback, useState, useEffect } from 'react';
+import { apiService } from '../../services/api';
 
-const AppContext = createContext();
+import AppContext from './dashboardContext';
 
-export const useAppContext = () => useContext(AppContext);
-
-export const AppProvider = ({ children }) => {
+export const AppProvider = ({ children, features }) => {
   const [userData, setUserData] = useState(null);
   const [incomeData, setIncomeData] = useState(null);
   const [expenseData, setExpenseData] = useState(null);
@@ -22,233 +22,134 @@ export const AppProvider = ({ children }) => {
   const token = localStorage.getItem('token');
 
   // Fetch user data
-  const fetchUserData = async () => {
+  const fetchUserData = useCallback(async () => {
     if (!token) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/user-data', {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch user data');
-      }
-      
-      const data = await response.json();
+      const data = await apiService.user.getData();
       setUserData(data);
     } catch (error) {
       console.error('Error fetching user data:', error);
       setError('Failed to load user data');
     }
-  };
+  }, [token]);
 
   // Fetch income and expense data
-  const fetchFinancialData = async () => {
+  const fetchFinancialData = useCallback(async () => {
     if (!token) return;
     
     try {
-      // Fetch income data
-      const incomeResponse = await fetch('http://127.0.0.1:5000/api/get-user-income', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      const income = await incomeResponse.json();
+      const [income, expense] = await Promise.all([
+        apiService.income.getAll(),
+        apiService.expense.getAll()
+      ]);
       setIncomeData(income);
-      
-      // Fetch expense data
-      const expenseResponse = await fetch('http://127.0.0.1:5000/api/get-user-expenses', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      const expense = await expenseResponse.json();
       setExpenseData(expense);
     } catch (error) {
       console.error('Error fetching financial data:', error);
       setError('Failed to load financial data');
     }
-  };
+  }, [token]);
 
   // Fetch budgets
-  const fetchBudgets = async () => {
-    if (!token) return;
+  const fetchBudgets = useCallback(async () => {
+    if (!token || features.budgets === false) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/budgets', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch budgets');
-      }
-      
-      const data = await response.json();
+      const data = await apiService.budget.getAll();
       setBudgets(data.budgets);
     } catch (error) {
       console.error('Error fetching budgets:', error);
     }
-  };
+  }, [token, features.budgets]);
 
   // Fetch saving goals
-  const fetchSavingGoals = async () => {
-    if (!token) return;
+  const fetchSavingGoals = useCallback(async () => {
+    if (!token || features.goals === false) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/saving-goals', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch saving goals');
-      }
-      
-      const data = await response.json();
+      const data = await apiService.savingGoal.getAll();
       setSavingGoals(data.saving_goals);
     } catch (error) {
       console.error('Error fetching saving goals:', error);
     }
-  };
+  }, [token, features.goals]);
 
   // Fetch notifications
-  const fetchNotifications = async () => {
+  const fetchNotifications = useCallback(async () => {
     if (!token) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/notifications', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch notifications');
-      }
-      
-      const data = await response.json();
+      const data = await apiService.notification.getAll();
       setNotifications(data.notifications);
       
       // Count unread notifications
-      const unread = data.notifications.filter(notification => !notification.read).length;
+      const unread = data.unread_count;
       setUnreadNotifications(unread);
     } catch (error) {
       console.error('Error fetching notifications:', error);
     }
-  };
+  }, [token]);
 
   // Fetch achievements
-  const fetchAchievements = async () => {
-    if (!token) return;
+  const fetchAchievements = useCallback(async () => {
+    if (!token || features.achievements === false) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/achievements', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch achievements');
-      }
-      
-      const data = await response.json();
+      const data = await apiService.achievement.getAll();
       setAchievements(data.achievements);
     } catch (error) {
       console.error('Error fetching achievements:', error);
     }
-  };
+  }, [token, features.achievements]);
 
   // Fetch financial insights
-  const fetchInsights = async () => {
-    if (!token) return;
+  const fetchInsights = useCallback(async () => {
+    if (!token || features.insights === false) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/financial-insights', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch insights');
-      }
-      
-      const data = await response.json();
+      const data = await apiService.insight.getAll();
       setInsights(data.insights);
     } catch (error) {
       console.error('Error fetching insights:', error);
     }
-  };
+  }, [token, features.insights]);
 
   // Fetch payment method analysis
-  const fetchPaymentMethodAnalysis = async () => {
+  const fetchPaymentMethodAnalysis = useCallback(async () => {
     if (!token) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/payment-method-analysis', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch payment method analysis');
-      }
-      
-      const data = await response.json();
+      const data = await apiService.insight.getPaymentMethodAnalysis();
       setPaymentMethodAnalysis(data.payment_method_analysis);
     } catch (error) {
       console.error('Error fetching payment method analysis:', error);
     }
-  };
+  }, [token]);
 
   // Fetch budget analysis
-  const fetchBudgetAnalysis = async () => {
-    if (!token) return;
+  const fetchBudgetAnalysis = useCallback(async () => {
+    if (!token || features.budgets === false) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/budget-analysis', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch budget analysis');
-      }
-      
-      const data = await response.json();
+      const data = await apiService.budget.getAnalysis();
       setBudgetAnalysis(data.budget_analysis);
     } catch (error) {
       console.error('Error fetching budget analysis:', error);
     }
-  };
+  }, [token, features.budgets]);
 
   // Mark notifications as read
   const markNotificationsAsRead = async (notificationIds = []) => {
     if (!token) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/notifications/mark-read', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ notification_ids: notificationIds })
-      });
+      await apiService.notification.markAsRead(notificationIds);
       
-      if (!response.ok) {
-        throw new Error('Failed to mark notifications as read');
-      }
-      
-      // Update notifications in state
-      if (notificationIds.length > 0) {
-        setNotifications(prevNotifications => 
-          prevNotifications.map(notification => 
-            notificationIds.includes(notification.id) 
-              ? { ...notification, read: true } 
-              : notification
-          )
-        );
-      } else {
-        setNotifications(prevNotifications => 
-          prevNotifications.map(notification => ({ ...notification, read: true }))
-        );
-      }
-      
-      setUnreadNotifications(0);
+      await fetchNotifications();
     } catch (error) {
       console.error('Error marking notifications as read:', error);
+      setError('Could not mark notifications as read. Try again.');
     }
   };
 
@@ -257,20 +158,7 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/budgets', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(budgetData)
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to add budget');
-      }
-      
-      const newBudget = await response.json();
+      const newBudget = await apiService.budget.add(budgetData);
       setBudgets(prevBudgets => [...prevBudgets, newBudget]);
       
       // Refresh budget analysis
@@ -288,20 +176,7 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      const response = await fetch(`http://127.0.0.1:5000/api/budgets/${budgetId}`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(budgetData)
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to update budget');
-      }
-      
-      const updatedBudget = await response.json();
+      const updatedBudget = await apiService.budget.update(budgetId, budgetData);
       setBudgets(prevBudgets => 
         prevBudgets.map(budget => 
           budget.id === budgetId ? updatedBudget : budget
@@ -323,17 +198,7 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      const response = await fetch(`http://127.0.0.1:5000/api/budgets/${budgetId}`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to delete budget');
-      }
-      
+      await apiService.budget.delete(budgetId);
       setBudgets(prevBudgets => 
         prevBudgets.filter(budget => budget.id !== budgetId)
       );
@@ -351,20 +216,7 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      const response = await fetch('http://127.0.0.1:5000/api/saving-goals', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(goalData)
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to add saving goal');
-      }
-      
-      const newGoal = await response.json();
+      const newGoal = await apiService.savingGoal.add(goalData);
       setSavingGoals(prevGoals => [...prevGoals, newGoal]);
       
       return newGoal;
@@ -379,20 +231,7 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      const response = await fetch(`http://127.0.0.1:5000/api/saving-goals/${goalId}`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(goalData)
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to update saving goal');
-      }
-      
-      const updatedGoal = await response.json();
+      const updatedGoal = await apiService.savingGoal.update(goalId, goalData);
       setSavingGoals(prevGoals => 
         prevGoals.map(goal => 
           goal.id === goalId ? updatedGoal : goal
@@ -411,17 +250,7 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      const response = await fetch(`http://127.0.0.1:5000/api/saving-goals/${goalId}`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to delete saving goal');
-      }
-      
+      await apiService.savingGoal.delete(goalId);
       setSavingGoals(prevGoals => 
         prevGoals.filter(goal => goal.id !== goalId)
       );
@@ -431,28 +260,23 @@ export const AppProvider = ({ children }) => {
     }
   };
 
+  const refreshData = async () => {
+    setError(null);
+    await Promise.all([
+      fetchUserData(), fetchFinancialData(), fetchBudgets(), fetchSavingGoals(), fetchInsights(),
+      fetchPaymentMethodAnalysis(), fetchBudgetAnalysis(), fetchAchievements()
+    ]);
+    await fetchNotifications();
+  };
+
   // Update a transaction
   const updateTransaction = async (transactionId, transactionData) => {
     if (!token) return;
     
     try {
-      const response = await fetch(`http://127.0.0.1:5000/api/transactions/${transactionId}`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(transactionData)
-      });
+      const updatedTransaction = await apiService.expense.update(transactionId, transactionData);
       
-      if (!response.ok) {
-        throw new Error('Failed to update transaction');
-      }
-      
-      const updatedTransaction = await response.json();
-      
-      // Refresh expense data
-      fetchFinancialData();
+      await refreshData();
       
       return updatedTransaction;
     } catch (error) {
@@ -466,19 +290,9 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      const response = await fetch(`http://127.0.0.1:5000/api/transactions/${transactionId}`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
+      await apiService.expense.delete(transactionId);
       
-      if (!response.ok) {
-        throw new Error('Failed to delete transaction');
-      }
-      
-      // Refresh expense data
-      fetchFinancialData();
+      await refreshData();
     } catch (error) {
       console.error('Error deleting transaction:', error);
       throw error;
@@ -490,23 +304,9 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      const response = await fetch(`http://127.0.0.1:5000/api/incomes/${incomeId}`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(incomeData)
-      });
+      const updatedIncome = await apiService.income.update(incomeId, incomeData);
       
-      if (!response.ok) {
-        throw new Error('Failed to update income');
-      }
-      
-      const updatedIncome = await response.json();
-      
-      // Refresh income data
-      fetchFinancialData();
+      await refreshData();
       
       return updatedIncome;
     } catch (error) {
@@ -520,19 +320,9 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      const response = await fetch(`http://127.0.0.1:5000/api/incomes/${incomeId}`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
+      await apiService.income.delete(incomeId);
       
-      if (!response.ok) {
-        throw new Error('Failed to delete income');
-      }
-      
-      // Refresh income data
-      fetchFinancialData();
+      await refreshData();
     } catch (error) {
       console.error('Error deleting income:', error);
       throw error;
@@ -544,21 +334,7 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      // Build query string from filters
-      const queryParams = new URLSearchParams();
-      Object.entries(filters).forEach(([key, value]) => {
-        if (value) queryParams.append(key, value);
-      });
-      
-      const response = await fetch(`http://127.0.0.1:5000/api/transactions/filter?${queryParams}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to filter transactions');
-      }
-      
-      const data = await response.json();
+      const data = await apiService.expense.filter(filters);
       return data.transactions;
     } catch (error) {
       console.error('Error filtering transactions:', error);
@@ -571,21 +347,7 @@ export const AppProvider = ({ children }) => {
     if (!token) return;
     
     try {
-      // Build query string from filters
-      const queryParams = new URLSearchParams();
-      Object.entries(filters).forEach(([key, value]) => {
-        if (value) queryParams.append(key, value);
-      });
-      
-      const response = await fetch(`http://127.0.0.1:5000/api/incomes/filter?${queryParams}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
-      if (!response.ok) {
-        throw new Error('Failed to filter incomes');
-      }
-      
-      const data = await response.json();
+      const data = await apiService.income.filter(filters);
       return data.incomes;
     } catch (error) {
       console.error('Error filtering incomes:', error);
@@ -603,12 +365,12 @@ export const AppProvider = ({ children }) => {
           fetchFinancialData(),
           fetchBudgets(),
           fetchSavingGoals(),
-          fetchNotifications(),
           fetchAchievements(),
           fetchInsights(),
           fetchPaymentMethodAnalysis(),
           fetchBudgetAnalysis()
         ]);
+        await fetchNotifications();
       } catch (error) {
         console.error('Error loading data:', error);
         setError('Failed to load data');
@@ -622,7 +384,7 @@ export const AppProvider = ({ children }) => {
     } else {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, fetchUserData, fetchFinancialData, fetchBudgets, fetchSavingGoals, fetchNotifications, fetchAchievements, fetchInsights, fetchPaymentMethodAnalysis, fetchBudgetAnalysis]);
 
   // Refresh notifications every minute
   useEffect(() => {
@@ -633,7 +395,7 @@ export const AppProvider = ({ children }) => {
     }, 60000);
     
     return () => clearInterval(interval);
-  }, [token]);
+  }, [token, fetchNotifications]);
 
   const value = {
     userData,
@@ -649,6 +411,7 @@ export const AppProvider = ({ children }) => {
     unreadNotifications,
     loading,
     error,
+    refreshData,
     fetchUserData,
     fetchFinancialData,
     fetchBudgets,
@@ -680,4 +443,7 @@ export const AppProvider = ({ children }) => {
   );
 };
 
-export default AppContext;
+AppProvider.propTypes = {
+  children: PropTypes.node.isRequired,
+  features: PropTypes.object.isRequired,
+};

@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import PropTypes from 'prop-types';
+import { API_BASE_URL, profileImageUrl } from '../../services/api.js';
+import { useState } from 'react';
 import {
   Typography, Box, TextField, Button, MenuItem,
   Avatar, Alert, CircularProgress, Paper, Grid
@@ -13,7 +15,7 @@ const EditProfileSection = ({ userData, onUpdateProfile, onCancel }) => {
   });
   const [profileImage, setProfileImage] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(
-    userData?.profilePic ? `http://127.0.0.1:5000/${userData.profilePic}` : null
+    userData?.profilePic ? profileImageUrl(userData.profilePic) : null
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -51,7 +53,7 @@ const EditProfileSection = ({ userData, onUpdateProfile, onCancel }) => {
         data.append('profileImage', profileImage);
       }
 
-      const response = await fetch('http://127.0.0.1:5000/api/update-profile', {
+      const response = await fetch(`${API_BASE_URL}/update-profile`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -186,6 +188,12 @@ const EditProfileSection = ({ userData, onUpdateProfile, onCancel }) => {
       </Paper>
     </Box>
   );
+};
+
+EditProfileSection.propTypes = {
+  onUpdateProfile: PropTypes.func.isRequired,
+  onCancel: PropTypes.func.isRequired,
+  userData: PropTypes.shape({ fullName: PropTypes.string, email: PropTypes.string, gender: PropTypes.string, profilePic: PropTypes.string }),
 };
 
 export default EditProfileSection;

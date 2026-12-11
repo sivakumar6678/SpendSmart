@@ -1,0 +1,11 @@
+.journal-notes { position: relative; width: 250px; height: 135px; flex: 0 0 250px; }
+.journal-note { position: absolute; width: 170px; height: 85px; top: 12px; left: 5px; border: 1px solid #30283d66; border-radius: 5px; box-shadow: 0 5px 12px #30283d15; color: #30283d; transform: rotate(-12deg); background: #9b684b; }
+.journal-note::after { content: ''; position: absolute; inset: 5px; border: 1px solid currentColor; opacity: .22; border-radius: 3px; }
+.journal-note span { position: absolute; left: 12px; top: 10px; font: 12px Georgia, serif; }
+.journal-note i { position: absolute; left: 65px; top: 14px; font: 45px Georgia, serif; opacity: .25; }
+.journal-note small { position: absolute; left: 12px; bottom: 12px; font: 7px monospace; letter-spacing: .1em; }
+.journal-note strong { position: absolute; right: 12px; bottom: 10px; font: 22px Georgia, serif; }
+.journal-note-10 { color: #fff9ef; }
+.journal-note-20 { top: 19px; left: 25px; transform: rotate(-4deg); background: #d4d977; }
+.journal-note-50 { top: 26px; left: 45px; transform: rotate(4deg); background: #79c9e2; }
+.journal-note-100 { top: 33px; left: 65px; transform: rotate(12deg); background: #b9a0d6; }

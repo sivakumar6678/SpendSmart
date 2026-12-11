@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import PropTypes from 'prop-types';
+import { useState } from 'react';
 import {
+  Alert,
   Box,
   Typography,
   Paper,
@@ -11,16 +13,15 @@ import {
   Select,
   MenuItem,
   Collapse,
-  IconButton
 } from '@mui/material';
 import {
   FilterList as FilterIcon,
   Clear as ClearIcon,
   Search as SearchIcon
 } from '@mui/icons-material';
-import { useAppContext } from '../../context/AppContext';
+import { useAppContext } from '../../context/dashboardContext';
 
-const AdvancedFilters = ({ type = 'expense', onFilterResults }) => {
+const AdvancedFilters = ({ type = 'expense', onFilterResults, onClear }) => {
   const { filterTransactions, filterIncomes } = useAppContext();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filters, setFilters] = useState({
@@ -33,6 +34,7 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults }) => {
     payment_method: ''
   });
   const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -40,6 +42,8 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults }) => {
   };
 
   const handleClearFilters = () => {
+    setErrorMessage('');
+    onClear();
     setFilters({
       start_date: '',
       end_date: '',
@@ -53,6 +57,7 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults }) => {
 
   const handleApplyFilters = async () => {
     setLoading(true);
+    setErrorMessage('');
     try {
       // Remove empty filters
       const activeFilters = Object.entries(filters).reduce((acc, [key, value]) => {
@@ -71,7 +76,7 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults }) => {
       
       onFilterResults(results);
     } catch (error) {
-      console.error('Error applying filters:', error);
+      setErrorMessage(error.message);
     } finally {
       setLoading(false);
     }
@@ -126,6 +131,7 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults }) => {
       
       <Collapse in={filtersOpen}>
         <Box sx={{ mt: 2 }}>
+          {errorMessage && <Alert severity="error" sx={{ mb: 2 }}>{errorMessage}</Alert>}
           <Grid container spacing={2}>
             <Grid item xs={12} sm={6}>
               <TextField
@@ -230,6 +236,7 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults }) => {
               variant="outlined"
               startIcon={<ClearIcon />}
               onClick={handleClearFilters}
+              disabled={loading}
             >
               Clear
             </Button>
@@ -247,6 +254,12 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults }) => {
       </Collapse>
     </Paper>
   );
+};
+
+AdvancedFilters.propTypes = {
+  onFilterResults: PropTypes.func.isRequired,
+  onClear: PropTypes.func.isRequired,
+  type: PropTypes.oneOf(['income', 'expense']),
 };
 
 export default AdvancedFilters;

@@ -1,4 +1,5 @@
-import React from 'react';
+import PropTypes from 'prop-types';
+import { profileImageUrl } from '../../services/api.js';
 import {
   Typography, Box, Paper, Button, Avatar,
   Grid, Card, CardContent, Divider, Chip
@@ -60,7 +61,7 @@ const ProfileSection = ({ userData, onEditProfile }) => {
         }}
       >
         <Avatar
-          src={userData.profilePic ? `http://127.0.0.1:5000/${userData.profilePic}` : undefined}
+          src={userData.profilePic ? profileImageUrl(userData.profilePic) : undefined}
           sx={{ width: 100, height: 100, fontSize: 40, bgcolor: 'primary.main' }}
         >
           {userData.fullName?.charAt(0)}
@@ -168,6 +169,18 @@ const ProfileSection = ({ userData, onEditProfile }) => {
       )}
     </Box>
   );
+};
+
+ProfileSection.propTypes = {
+  onEditProfile: PropTypes.func.isRequired,
+  userData: PropTypes.shape({ fullName: PropTypes.string, email: PropTypes.string, gender: PropTypes.string, profilePic: PropTypes.string, qualifications: PropTypes.string, createdAt: PropTypes.string, accountBalance: PropTypes.number, totalIncome: PropTypes.number, totalExpenses: PropTypes.number, totalMonthlyIncome: PropTypes.number, totalMonthlyExpenses: PropTypes.number }),
+};
+
+StatCard.propTypes = {
+  label: PropTypes.string,
+  value: PropTypes.node,
+  color: PropTypes.string,
+  icon: PropTypes.elementType,
 };
 
 export default ProfileSection;

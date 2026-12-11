@@ -12,7 +12,7 @@ class User(db.Model):
     qualifications = db.Column(db.Text, nullable=True)
     gender = db.Column(db.String(10), nullable=True)
     profile_pic = db.Column(db.String(255), nullable=True)
-    account_balance = db.Column(db.Float, default=0.0)
+    account_balance = db.Column(db.Numeric(18, 2), default=0)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     # Relationships
@@ -36,10 +36,11 @@ class User(db.Model):
 # Transaction Model (Note: Handles Expenses)
 class Transaction(db.Model):
     __tablename__ = 'transactions'
+    account_id = db.Column(db.Integer, db.ForeignKey('accounts.id'), nullable=True, index=True)
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     category = db.Column(db.String(100), nullable=False)
-    amount = db.Column(db.Float, nullable=False)
+    amount = db.Column(db.Numeric(18, 2), nullable=False)
     date = db.Column(db.Date, default=lambda: datetime.now(timezone.utc), nullable=False)
     payment_method = db.Column(db.String(50), nullable=False)
     notes = db.Column(db.String(255), nullable=True)
@@ -52,11 +53,12 @@ class Transaction(db.Model):
 # Income Model
 class Income(db.Model):
     __tablename__ = 'incomes'
+    account_id = db.Column(db.Integer, db.ForeignKey('accounts.id'), nullable=True, index=True)
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     source = db.Column(db.String(100), nullable=False)
-    amount = db.Column(db.Float, nullable=False)
-    date = db.Column(db.Date, default=datetime.utcnow, nullable=False)
+    amount = db.Column(db.Numeric(18, 2), nullable=False)
+    date = db.Column(db.Date, default=lambda: datetime.now(timezone.utc), nullable=False)
     payment_method = db.Column(db.String(50), nullable=False)
     notes = db.Column(db.String(255), nullable=True)
     other_source = db.Column(db.String(100), nullable=True)
@@ -71,7 +73,7 @@ class Budget(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     category = db.Column(db.String(100), nullable=True)  # NULL = total budget
-    amount = db.Column(db.Float, nullable=False)
+    amount = db.Column(db.Numeric(18, 2), nullable=False)
     month = db.Column(db.Integer, nullable=False)
     year = db.Column(db.Integer, nullable=False)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -86,8 +88,8 @@ class SavingGoal(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     title = db.Column(db.String(200), nullable=False)
-    target_amount = db.Column(db.Float, nullable=False)
-    current_amount = db.Column(db.Float, default=0.0)
+    target_amount = db.Column(db.Numeric(18, 2), nullable=False)
+    current_amount = db.Column(db.Numeric(18, 2), default=0)
     target_date = db.Column(db.Date, nullable=False)
     completed = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -135,7 +137,56 @@ class PasswordResetToken(db.Model):
     expires_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc) + timedelta(hours=1))
 
     def is_valid(self):
-        return datetime.now(datetime.timezone.utc) < self.expires_at
+        return datetime.now(timezone.utc) < self.expires_at.replace(tzinfo=self.expires_at.tzinfo or timezone.utc)
 
     def __repr__(self):
         return f'<PasswordResetToken for User ID {self.user_id}>'
+
+
+class Account(db.Model):
+    __tablename__ = 'accounts'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
+    name = db.Column(db.String(80), nullable=False)
+    kind = db.Column(db.String(16), nullable=False)
+    opening_balance = db.Column(db.Numeric(18, 2), nullable=False)
+
+
+class AccountTransfer(db.Model):
+    __tablename__ = 'account_transfers'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
+    from_account_id = db.Column(db.Integer, db.ForeignKey('accounts.id'), nullable=False)
+    to_account_id = db.Column(db.Integer, db.ForeignKey('accounts.id'), nullable=False)
+    amount = db.Column(db.Numeric(18, 2), nullable=False)
+    date = db.Column(db.Date, nullable=False)
+
+
+class Schedule(db.Model):
+    __tablename__ = 'schedules'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
+    title = db.Column(db.String(100), nullable=False)
+    kind = db.Column(db.String(10), nullable=False)
+    amount = db.Column(db.Numeric(18, 2), nullable=False)
+    label = db.Column(db.String(100), nullable=False)
+    payment_method = db.Column(db.String(50), nullable=False)
+    account_id = db.Column(db.Integer, db.ForeignKey('accounts.id'))
+    frequency = db.Column(db.String(10), nullable=False)
+    anchor_date = db.Column(db.Date, nullable=False)
+    next_due = db.Column(db.Date, nullable=False)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+
+
+class ScheduleOccurrence(db.Model):
+    __tablename__ = 'schedule_occurrences'
+    id = db.Column(db.Integer, primary_key=True)
+    schedule_id = db.Column(db.Integer, db.ForeignKey('schedules.id'), nullable=False)
+    due_date = db.Column(db.Date, nullable=False)
+    action = db.Column(db.String(10), nullable=False)
+    __table_args__ = (db.UniqueConstraint('schedule_id', 'due_date', name='uq_schedule_due'),)
+
+class RevokedSession(db.Model):
+    __tablename__ = 'revoked_sessions'
+    jti = db.Column(db.String(36), primary_key=True)
+    expires_at = db.Column(db.BigInteger, nullable=False)

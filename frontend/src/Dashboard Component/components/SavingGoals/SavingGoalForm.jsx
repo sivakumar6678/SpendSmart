@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import PropTypes from 'prop-types';
+import { useState } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -9,7 +10,7 @@ import {
   Typography,
   Box
 } from '@mui/material';
-import { useAppContext } from '../../context/AppContext';
+import { useAppContext } from '../../context/dashboardContext';
 
 
 const SavingGoalForm = ({ open, onClose, goal = null }) => {
@@ -156,6 +157,12 @@ const SavingGoalForm = ({ open, onClose, goal = null }) => {
       </DialogActions>
     </Dialog>
   );
+};
+
+SavingGoalForm.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onClose: PropTypes.func.isRequired,
+  goal: PropTypes.shape({ id: PropTypes.number, title: PropTypes.string, target_amount: PropTypes.number, current_amount: PropTypes.number, target_date: PropTypes.string }),
 };
 
 export default SavingGoalForm;

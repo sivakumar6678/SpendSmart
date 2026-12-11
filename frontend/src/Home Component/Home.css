@@ -1,125 +1,108 @@
-/* Home Section */
-.home {
-    display: flex;
-    align-items: center;
-    height: 100vh;
-    width: 100vw;
-    background-image: url('../assets/best-wireless-expense-management-software.jpg');
-    background-size: cover;
-    background-position: center;
-    transform: scaleX(-1); /* Mirror background */
+.spend-home { padding: 0 max(22px, calc((100vw - 1200px) / 2)); min-height: 100dvh; background: #FAF8F2; color: #30283D; }
+.spend-home-nav { display: flex; justify-content: space-between; gap: 18px; align-items: center; min-height: 90px; border-bottom: 1px solid #30283D; }
+.spend-home-nav-caption, .spend-home-eyebrow, .spend-preview-label, .spend-home-section-title > span:last-child { font-family: monospace; font-size: .72rem; letter-spacing: .12em; }
+.spend-home-nav-caption { color: #665D6E; }
+.spend-home-hero { display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: clamp(30px, 6vw, 90px); padding: 90px 0 85px; }
+.spend-home-eyebrow { display: inline-flex; align-items: center; gap: 10px; }
+.spend-home-eyebrow::before { content: ''; width: 9px; height: 9px; background: #69508C; border-radius: 50%; }
+.spend-home-hero h1 { margin: 24px 0; font-size: clamp(3.3rem, 6.4vw, 5.8rem); font-weight: 750; line-height: 1.03; letter-spacing: -.07em; }
+.spend-home-hero h1 em { font-family: Georgia, serif; font-weight: 400; color: #69508C; letter-spacing: -.065em; }
+.spend-home-hero p, .spend-home-features p { color: #665D6E; line-height: 1.7; }
+.spend-home-hero > div:first-child p { max-width: 39ch; margin: 0 0 28px; font-size: 1.04rem; }
+.spend-home .MuiButton-contained { border-radius: 30px; padding: 13px 26px; background: #30283D; }
+.spend-home .MuiButton-contained:hover { background: #69508C; }
+.spend-home-preview { position: relative; isolation: isolate; background: #fffdf8; border: 1px solid #b6a9c5; border-radius: 4px; padding: 22px; box-shadow: 10px 12px 0 #E8DFF7, 11px 13px 0 #b6a9c5; }
+.spend-home-preview::before { content: ''; position: absolute; inset: -14px 20px 20px -12px; background: #F7E3A9; border: 1px solid #b6a9c5; transform: rotate(-4deg); z-index: -1; }
+.spend-preview-label { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.spend-preview-balance { position: relative; overflow: hidden; padding: 26px; background: var(--note-lavender); border: 1px solid #b6a9c5; border-radius: 3px; }
+.spend-note-watermark { position: absolute; right: 8px; top: -22px; font-family: Georgia, serif; font-size: 190px; color: #69508C; opacity: .12; pointer-events: none; }
+.spend-preview-balance p { position: relative; margin: 22px 0 8px; color: #514858; }
+.spend-preview-balance strong { position: relative; font-size: clamp(2.5rem, 4.8vw, 3.6rem); font-weight: 600; letter-spacing: -.06em; }
+.spend-preview-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0 20px; }
+.spend-preview-rows > div { display: flex; flex-direction: column; gap: 10px; padding: 18px 12px; background: var(--note-blue); border: 1px solid #a4c1cf; border-radius: 3px; }
+.spend-preview-rows > div:nth-child(2) { background: var(--note-peach); border-color: #d8bba5; }
+.spend-preview-rows span { font-size: .82rem; }
+.spend-preview-rows strong { font-size: 1.45rem; font-weight: 600; }
+.spend-home-preview small { display: block; padding-top: 14px; border-top: 1px dashed #b6a9c5; font: .65rem monospace; letter-spacing: .06em; color: #665D6E; }
+.spend-home-section-title { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 22px 0; border-top: 1px solid #30283D; }
+.spend-home-section-title > span:first-child { font: 1.6rem Georgia, serif; }
+.spend-home-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding-bottom: 55px; }
+.spend-home-features section { position: relative; background: var(--note-cream); border: 1px solid #d4c9ac; border-radius: 4px 4px 28px 4px; padding: 26px; }
+.spend-home-features section:nth-child(2) { background: var(--note-blue); border-color: #a4c1cf; }
+.spend-home-features section:nth-child(3) { background: var(--note-lavender); border-color: #b6a9c5; }
+.spend-feature-number { position: absolute; right: 20px; top: 18px; font: 2.4rem Georgia, serif; color: #665D6E; }
+.spend-home-features h2 { font-size: 1.08rem; margin: 32px 0 8px; }
+.spend-home-features p { margin: 0; font-size: .92rem; }
+.spend-home-footer { display: flex; justify-content: space-between; align-items: center; gap: 22px; padding: 24px 0; border-top: 1px solid #30283D; }
+.spend-home-footer > span { color: #665D6E; font-size: .85rem; }
+.spend-palette { display: flex; }
+.spend-palette i { width: 22px; height: 22px; border: 1px solid #b6a9c5; border-radius: 50%; margin-left: -5px; background: var(--note-peach); }
+.spend-palette i:nth-child(2) { background: var(--note-yellow); }
+.spend-palette i:nth-child(3) { background: var(--note-blue); }
+.spend-palette i:nth-child(4) { background: var(--note-lavender); }
+.spend-palette i:nth-child(5) { background: var(--note-grey); }
+@media (max-width: 800px) {
+  .spend-home-nav-caption { display: none; }
+  .spend-home-hero { grid-template-columns: 1fr; padding: 48px 0; gap: 48px; }
+  .spend-home-preview { margin: 0 12px 12px; }
+  .spend-home-features { grid-template-columns: 1fr; }
+  .spend-home-section-title, .spend-home-footer { flex-wrap: wrap; }
 }
 
-.homepara {
-    text-align: right;
-    justify-content: flex-end;
-    color: #f5d742; /* Light yellow for visibility */
-    font-weight: 600;
-    font-size: var(--big-font-size);
-    margin-top: 20px;
-    padding: 2rem 4rem;
-    width: 60%;
-    max-width: 850px;
-    background: rgba(0, 0, 0, 0.5); /* Semi-transparent background for readability */
-    border-radius: 8px;
-    transform: scaleX(-1); /* Mirror content back */
-    backdrop-filter: blur(5px); /* Blurs background slightly */
-}
+/* A compact, illustrative note deck; it carries no account data. */
+.spend-note-deck { position: relative; width: 285px; max-width: 100%; height: 150px; margin-top: 28px; }
+.spend-mini-note { position: absolute; top: 22px; left: 8px; width: 185px; height: 88px; border: 1px solid #a89988; border-radius: 6px; color: #514858; box-shadow: 0 5px 10px #30283d12; transform-origin: 25% 90%; background: var(--note-peach); }
+.spend-mini-note::after { content: ''; position: absolute; inset: 6px; border: 1px solid #51485830; border-radius: 3px; pointer-events: none; }
+.spend-mini-note-corner { position: absolute; top: 10px; left: 12px; font: 12px Georgia, serif; }
+.spend-mini-note-symbol { position: absolute; top: 15px; left: 68px; font: 48px Georgia, serif; opacity: .25; }
+.spend-mini-note-name { position: absolute; bottom: 12px; left: 12px; font: 8px monospace; letter-spacing: .12em; }
+.spend-mini-note strong { position: absolute; right: 12px; bottom: 10px; font: 23px Georgia, serif; }
+.note-10 { transform: rotate(-13deg); }
+.note-20 { left: 30px; top: 25px; transform: rotate(-5deg); background: var(--note-yellow); }
+.note-50 { left: 52px; top: 28px; transform: rotate(4deg); background: var(--note-blue); }
+.note-100 { left: 74px; top: 31px; transform: rotate(13deg); background: var(--note-lavender); }
 
-/* About Section */
-.about {
-    margin: 30px auto;
-    padding: 5rem;
-    background-color: rgba(255, 255, 255, 0.9);
-    border-radius: 10px;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
+/* Screen approximations of RBI's named base colors, not official hex values. */
+.spend-home { --cash-10: #9B684B; --cash-20: #D4D977; --cash-50: #79C9E2; --cash-100: #B9A0D6; --cash-200: #F2C94C; --cash-500: #ADB1A6; }
+.note-10 { background: var(--cash-10); color: #fff9ef; }
+.note-20 { background: var(--cash-20); color: #363b20; }
+.note-50 { background: var(--cash-50); color: #193f50; }
+.note-100 { background: var(--cash-100); color: #342542; }
+.spend-how, .spend-note-story { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 60px; padding: 64px 0; border-top: 1px solid #b6a9c5; }
+.spend-how h2, .spend-note-story h2, .spend-home-cta h2, .spend-faq h2 { font: 400 clamp(2rem, 3.6vw, 3.2rem)/1.15 Georgia, serif; letter-spacing: -.035em; margin: 20px 0; }
+.spend-how p, .spend-note-story p, .spend-toolkit p, .spend-faq p { line-height: 1.7; color: #665D6E; max-width: 55ch; }
+.spend-how a { display: inline-block; margin-top: 14px; text-decoration: underline; text-underline-offset: 5px; }
+.spend-how ol { list-style: none; padding: 0; margin: 0; }
+.spend-how li { display: flex; gap: 22px; padding: 22px 0; border-bottom: 1px dashed #b6a9c5; }
+.spend-how li > span { font: 1.8rem Georgia, serif; color: #69508C; }
+.spend-how h3, .spend-toolkit h3 { font-size: 1.05rem; margin: 0 0 8px; }
+.spend-how li p { margin: 0; font-size: .93rem; }
+.spend-toolkit { padding-bottom: 64px; }
+.spend-toolkit .spend-home-section-title h2 { font: 400 1.8rem Georgia, serif; margin: 0; }
+.spend-toolkit-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
+.spend-toolkit article { padding: 20px 0; }
+.spend-toolkit article > span { display: grid; place-items: center; width: 45px; height: 45px; border: 1px solid #b6a9c5; border-radius: 50%; background: var(--note-lavender); font-size: 1.6rem; margin-bottom: 24px; }
+.spend-toolkit article:nth-child(2) > span { background: var(--note-yellow); }
+.spend-toolkit article:nth-child(3) > span { background: var(--note-blue); }
+.spend-toolkit article:nth-child(4) > span { background: var(--note-peach); }
+.spend-toolkit p { font-size: .91rem; }
+.spend-note-story { background: #F0EDE4; padding: 38px; border: 1px solid #d4c9ac; border-radius: 5px; }
+.spend-extra-notes { position: relative; height: 220px; width: 290px; max-width: 100%; margin: auto; }
+.spend-extra-notes .spend-mini-note { width: 230px; height: 112px; }
+.note-200 { background: var(--cash-200); color: #433810; transform: rotate(-12deg); top: 20px; left: 0; }
+.note-500 { background: var(--cash-500); color: #30372d; transform: rotate(10deg); top: 85px; left: 30px; }
+.spend-faq { padding: 60px 0; max-width: 850px; margin: auto; }
+.spend-faq details { border-bottom: 1px solid #b6a9c5; padding: 20px 0; }
+.spend-faq summary { cursor: pointer; font-weight: 600; line-height: 1.5; }
+.spend-faq summary:focus-visible { outline: 2px solid #69508C; outline-offset: 6px; }
+.spend-home-cta { display: flex; justify-content: space-between; align-items: center; gap: 24px; background: var(--note-lavender); border: 1px solid #b6a9c5; padding: 40px; margin-bottom: 50px; border-radius: 5px 5px 36px 5px; }
+@media (max-width: 850px) {
+  .spend-toolkit-grid { grid-template-columns: 1fr 1fr; }
+  .spend-how, .spend-note-story { grid-template-columns: 1fr; gap: 24px; }
+  .spend-home-cta { align-items: flex-start; flex-direction: column; }
 }
-
-.about h2 {
-    text-align: center;
-    color: #333;
-    font-size: var(--big-font-size);
-    margin-bottom: 15px;
-}
-/* Card Container */
-.card-container {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-}
-/* Card Styles */
-.card {
-    background: var(--nav-color1); /* Use the same gradient as the header */
-    border-radius: 8px;
-    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
-    padding: 15px;
-    margin: 10px;
-    flex: 1 1 45%; /* Adjust the width to 45% and allow wrapping */
-    min-width: 250px; /* Minimum width for small screens */
-    color: #fff; /* Text color for better contrast */
-    position: relative; /* Needed for pseudo-elements */
-}
-
-/* Optional: Add a hover effect for better interaction */
-.card:hover {
-    transform: scale(1.02); /* Slightly enlarge the card on hover */
-    transition: .9s linear ;
-}
-
-/* Optional: Add an overlay effect for the cards */
-.card::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    border-radius: 8px; /* Match the card's border radius */
-    z-index: 1; /* Ensure overlay is on top */
-    pointer-events: none; /* Make sure the overlay doesn't block interactions */
-}
-
-/* Adjusting the text to be above the overlay */
-.card h3, .card p {
-    position: relative; /* Bring text above the overlay */
-    z-index: 2; /* Higher z-index than overlay */
-}
-
-
-.card h3 {
-    text-align: center;
-    font-size: var(--medium-font-size);
-    color: var(--first-color);
-    margin-bottom: 10px;
-}
-
-.card p {
-    color: var(--second-color);
-    text-align: center;
-    font-size: var(--normal-font-size);
-    line-height: 1.5;
-}
-
-/* Responsive Styles */
-@media (max-width: 768px) {
-    .homepara {
-        width: 85%;
-        padding: 1rem;
-        /* font-size: 1.2rem; */
-        text-align: center;
-        margin: auto;
-    }
-
-    .about {
-        width: 90%;
-        padding: 1rem;
-    }
-}
-
 @media (max-width: 480px) {
-    .homepara {
-        padding: 0.5rem;
-    }
-
-   
+  .spend-toolkit-grid { grid-template-columns: 1fr; gap: 0; }
+  .spend-note-story, .spend-home-cta { padding: 22px; }
+  .spend-extra-notes { transform: scale(.85); transform-origin: left center; }
 }

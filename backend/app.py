@@ -1,30 +1,77 @@
-from flask import Flask
+from decimal import Decimal
+
+from flask import Flask, jsonify
+from flask.json.provider import DefaultJSONProvider
 from flask_cors import CORS
 from config import Config
 from extensions import db, migrate, bcrypt, jwt
 from routes import api_bp
+from accounts import accounts_bp
+from history import history_bp
+from schedules import schedules_bp
+from auth_limits import register_auth_limits
+from validation import register_validation
 # Import models so that they are registered with SQLAlchemy
 from models import User, Transaction, Income, PasswordResetToken, Budget, SavingGoal, Notification, Achievement
 
-def create_app():
+class SpendSmartJSONProvider(DefaultJSONProvider):
+    @staticmethod
+    def default(value):
+        if isinstance(value, Decimal):
+            # Keep existing JSON number responses for browser charts.
+            return float(value)
+        return DefaultJSONProvider.default(value)
+
+
+def create_app(overrides=None):
     app = Flask(__name__)
     app.config.from_object(Config)
+    if overrides:
+        app.config.update(overrides)
+    if not app.config['JWT_SECRET_KEY']:
+        raise RuntimeError("Set JWT_SECRET_KEY before starting SpendSmart")
+    app.json = SpendSmartJSONProvider(app)
 
     # Initialize Extensions
     db.init_app(app)
     migrate.init_app(app, db)
     bcrypt.init_app(app)
     jwt.init_app(app)
+
+    @jwt.token_verification_failed_loader
+    def invalid_session(_header, _payload):
+        return jsonify(error="Session expired. Sign in again."), 401
+
+    @jwt.invalid_token_loader
+    def invalid_token(_reason):
+        return jsonify(error="Invalid session. Sign in again."), 401
     
     # Enable CORS
-    CORS(app, resources={r"/*": {"origins": "*"}})
+    CORS(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}})
+
+    @app.after_request
+    def set_response_headers(response):
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        if response.mimetype == 'application/json':
+            response.headers.setdefault('Cache-Control', 'no-store')
+        return response
+
+    @app.errorhandler(500)
+    def internal_error(_error):
+        db.session.rollback()
+        return jsonify(error="Unexpected server error"), 500
 
     # Register Blueprints
     app.register_blueprint(api_bp, url_prefix='/api')
+    app.register_blueprint(accounts_bp, url_prefix='/api')
+    app.register_blueprint(history_bp, url_prefix='/api')
+    app.register_blueprint(schedules_bp, url_prefix='/api')
+    register_auth_limits(app)
+    register_validation(app)
 
     return app
 
 app = create_app()
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run()
