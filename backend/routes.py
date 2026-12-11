@@ -1,5 +1,5 @@
 from flask import Blueprint, jsonify, request, current_app
-from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity, get_jwt
+from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity, get_jwt, set_access_cookies, unset_jwt_cookies
 from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 import warnings
@@ -30,7 +30,15 @@ def logout():
     token = get_jwt()
     db.session.merge(RevokedSession(jti=token['jti'], expires_at=token['exp']))
     db.session.commit()
-    return jsonify(message='Signed out'), 200
+    response = jsonify(message='Signed out')
+    unset_jwt_cookies(response)
+    return response, 200
+
+
+@api_bp.get('/session')
+@jwt_required()
+def session_status():
+    return jsonify(authenticated=True), 200
 
 
 def password_version(user):
@@ -87,7 +95,9 @@ def login():
 
     if user and user.check_password(password):
         access_token = create_access_token(identity=str(user.id), additional_claims={'password_version': password_version(user)})
-        return jsonify({"message": "Login successful", "token": access_token}), 200
+        response = jsonify(message="Login successful")
+        set_access_cookies(response, access_token)
+        return response, 200
     return jsonify({"error": "Invalid email or password"}), 401
 
 
@@ -204,7 +214,9 @@ def reset_password():
         current_app.logger.exception("Password change failed")
         return jsonify({"error": "An error occurred while changing the password"}), 500
 
-    return jsonify({"message": "Password reset successful"}), 200
+    response = jsonify(message="Password reset successful")
+    unset_jwt_cookies(response)
+    return response, 200
 
 
 @api_bp.route('/user-data', methods=['GET'])

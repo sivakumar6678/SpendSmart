@@ -10,8 +10,7 @@ const LogoutSection = ({ onCancel }) => {
     setPending(true);
     setError('');
     try {
-      await apiService.post('/logout', {});
-      localStorage.removeItem('token');
+      await apiService.auth.logout();
       window.location.href = '/';
     } catch (error) { setError(error.message); }
     finally { setPending(false); }

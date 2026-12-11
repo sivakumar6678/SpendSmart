@@ -47,7 +47,7 @@ def create_app(overrides=None):
         return jsonify(error="Invalid session. Sign in again."), 401
     
     # Enable CORS
-    CORS(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}})
+    CORS(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}}, supports_credentials=True)
 
     @app.after_request
     def set_response_headers(response):

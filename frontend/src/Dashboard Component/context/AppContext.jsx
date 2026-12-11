@@ -19,12 +19,8 @@ export const AppProvider = ({ children, features }) => {
   const [budgetAnalysis, setBudgetAnalysis] = useState([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
 
-  const token = localStorage.getItem('token');
-
   // Fetch user data
   const fetchUserData = useCallback(async () => {
-    if (!token) return;
-    
     try {
       const data = await apiService.user.getData();
       setUserData(data);
@@ -32,12 +28,10 @@ export const AppProvider = ({ children, features }) => {
       console.error('Error fetching user data:', error);
       setError('Failed to load user data');
     }
-  }, [token]);
+  }, []);
 
   // Fetch income and expense data
   const fetchFinancialData = useCallback(async () => {
-    if (!token) return;
-    
     try {
       const [income, expense] = await Promise.all([
         apiService.income.getAll(),
@@ -49,11 +43,11 @@ export const AppProvider = ({ children, features }) => {
       console.error('Error fetching financial data:', error);
       setError('Failed to load financial data');
     }
-  }, [token]);
+  }, []);
 
   // Fetch budgets
   const fetchBudgets = useCallback(async () => {
-    if (!token || features.budgets === false) return;
+    if (features.budgets === false) return;
     
     try {
       const data = await apiService.budget.getAll();
@@ -61,11 +55,11 @@ export const AppProvider = ({ children, features }) => {
     } catch (error) {
       console.error('Error fetching budgets:', error);
     }
-  }, [token, features.budgets]);
+  }, [features.budgets]);
 
   // Fetch saving goals
   const fetchSavingGoals = useCallback(async () => {
-    if (!token || features.goals === false) return;
+    if (features.goals === false) return;
     
     try {
       const data = await apiService.savingGoal.getAll();
@@ -73,12 +67,10 @@ export const AppProvider = ({ children, features }) => {
     } catch (error) {
       console.error('Error fetching saving goals:', error);
     }
-  }, [token, features.goals]);
+  }, [features.goals]);
 
   // Fetch notifications
   const fetchNotifications = useCallback(async () => {
-    if (!token) return;
-    
     try {
       const data = await apiService.notification.getAll();
       setNotifications(data.notifications);
@@ -89,11 +81,11 @@ export const AppProvider = ({ children, features }) => {
     } catch (error) {
       console.error('Error fetching notifications:', error);
     }
-  }, [token]);
+  }, []);
 
   // Fetch achievements
   const fetchAchievements = useCallback(async () => {
-    if (!token || features.achievements === false) return;
+    if (features.achievements === false) return;
     
     try {
       const data = await apiService.achievement.getAll();
@@ -101,11 +93,11 @@ export const AppProvider = ({ children, features }) => {
     } catch (error) {
       console.error('Error fetching achievements:', error);
     }
-  }, [token, features.achievements]);
+  }, [features.achievements]);
 
   // Fetch financial insights
   const fetchInsights = useCallback(async () => {
-    if (!token || features.insights === false) return;
+    if (features.insights === false) return;
     
     try {
       const data = await apiService.insight.getAll();
@@ -113,23 +105,21 @@ export const AppProvider = ({ children, features }) => {
     } catch (error) {
       console.error('Error fetching insights:', error);
     }
-  }, [token, features.insights]);
+  }, [features.insights]);
 
   // Fetch payment method analysis
   const fetchPaymentMethodAnalysis = useCallback(async () => {
-    if (!token) return;
-    
     try {
       const data = await apiService.insight.getPaymentMethodAnalysis();
       setPaymentMethodAnalysis(data.payment_method_analysis);
     } catch (error) {
       console.error('Error fetching payment method analysis:', error);
     }
-  }, [token]);
+  }, []);
 
   // Fetch budget analysis
   const fetchBudgetAnalysis = useCallback(async () => {
-    if (!token || features.budgets === false) return;
+    if (features.budgets === false) return;
     
     try {
       const data = await apiService.budget.getAnalysis();
@@ -137,12 +127,10 @@ export const AppProvider = ({ children, features }) => {
     } catch (error) {
       console.error('Error fetching budget analysis:', error);
     }
-  }, [token, features.budgets]);
+  }, [features.budgets]);
 
   // Mark notifications as read
   const markNotificationsAsRead = async (notificationIds = []) => {
-    if (!token) return;
-    
     try {
       await apiService.notification.markAsRead(notificationIds);
       
@@ -155,8 +143,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Add a new budget
   const addBudget = async (budgetData) => {
-    if (!token) return;
-    
     try {
       const newBudget = await apiService.budget.add(budgetData);
       setBudgets(prevBudgets => [...prevBudgets, newBudget]);
@@ -173,8 +159,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Update a budget
   const updateBudget = async (budgetId, budgetData) => {
-    if (!token) return;
-    
     try {
       const updatedBudget = await apiService.budget.update(budgetId, budgetData);
       setBudgets(prevBudgets => 
@@ -195,8 +179,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Delete a budget
   const deleteBudget = async (budgetId) => {
-    if (!token) return;
-    
     try {
       await apiService.budget.delete(budgetId);
       setBudgets(prevBudgets => 
@@ -213,8 +195,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Add a new saving goal
   const addSavingGoal = async (goalData) => {
-    if (!token) return;
-    
     try {
       const newGoal = await apiService.savingGoal.add(goalData);
       setSavingGoals(prevGoals => [...prevGoals, newGoal]);
@@ -228,8 +208,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Update a saving goal
   const updateSavingGoal = async (goalId, goalData) => {
-    if (!token) return;
-    
     try {
       const updatedGoal = await apiService.savingGoal.update(goalId, goalData);
       setSavingGoals(prevGoals => 
@@ -247,8 +225,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Delete a saving goal
   const deleteSavingGoal = async (goalId) => {
-    if (!token) return;
-    
     try {
       await apiService.savingGoal.delete(goalId);
       setSavingGoals(prevGoals => 
@@ -271,8 +247,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Update a transaction
   const updateTransaction = async (transactionId, transactionData) => {
-    if (!token) return;
-    
     try {
       const updatedTransaction = await apiService.expense.update(transactionId, transactionData);
       
@@ -287,8 +261,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Delete a transaction
   const deleteTransaction = async (transactionId) => {
-    if (!token) return;
-    
     try {
       await apiService.expense.delete(transactionId);
       
@@ -301,8 +273,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Update an income
   const updateIncome = async (incomeId, incomeData) => {
-    if (!token) return;
-    
     try {
       const updatedIncome = await apiService.income.update(incomeId, incomeData);
       
@@ -317,8 +287,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Delete an income
   const deleteIncome = async (incomeId) => {
-    if (!token) return;
-    
     try {
       await apiService.income.delete(incomeId);
       
@@ -331,8 +299,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Filter transactions
   const filterTransactions = async (filters) => {
-    if (!token) return;
-    
     try {
       const data = await apiService.expense.filter(filters);
       return data.transactions;
@@ -344,8 +310,6 @@ export const AppProvider = ({ children, features }) => {
 
   // Filter incomes
   const filterIncomes = async (filters) => {
-    if (!token) return;
-    
     try {
       const data = await apiService.income.filter(filters);
       return data.incomes;
@@ -379,23 +343,17 @@ export const AppProvider = ({ children, features }) => {
       }
     };
     
-    if (token) {
-      loadAllData();
-    } else {
-      setLoading(false);
-    }
-  }, [token, fetchUserData, fetchFinancialData, fetchBudgets, fetchSavingGoals, fetchNotifications, fetchAchievements, fetchInsights, fetchPaymentMethodAnalysis, fetchBudgetAnalysis]);
+    loadAllData();
+  }, [fetchUserData, fetchFinancialData, fetchBudgets, fetchSavingGoals, fetchNotifications, fetchAchievements, fetchInsights, fetchPaymentMethodAnalysis, fetchBudgetAnalysis]);
 
   // Refresh notifications every minute
   useEffect(() => {
-    if (!token) return;
-    
     const interval = setInterval(() => {
       fetchNotifications();
     }, 60000);
     
     return () => clearInterval(interval);
-  }, [token, fetchNotifications]);
+  }, [fetchNotifications]);
 
   const value = {
     userData,

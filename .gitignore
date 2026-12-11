@@ -1,6 +1,8 @@
 # Ignore virtual environment
 .env
+.env.phase1a
 venv
+.venv/
 __pycache__/
 *.pyc
 *.pyo
@@ -43,3 +45,4 @@ dist-ssr/
 
 # Uploads
 static/uploads/
+docs/

@@ -1,5 +1,5 @@
 import Brand from '../Brand';
-import { API_BASE_URL } from '../services/api.js';
+import { apiService } from '../services/api.js';
 import { useState } from 'react';
 import {
     Button,
@@ -128,9 +128,8 @@ function Login_Register() {
                 };
             }
 
-            const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+            const response = await apiService.request(endpoint, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload),
             });
 
@@ -141,10 +140,6 @@ function Login_Register() {
             }
 
             if (isLogin) {
-                if (typeof data.token !== 'string' || !data.token) {
-                    throw new Error('Sign-in did not return a session token. Please try again.');
-                }
-                localStorage.setItem('token', data.token);
                 navigate('/dashboard', { replace: true });
             } else if (isChangingPassword) {
                 showNotification("Password changed successfully! Please login.", "success");
@@ -165,9 +160,8 @@ function Login_Register() {
     const requestRecoveryCode = async () => {
         setLoading(true);
         try {
-            const response = await fetch(`${API_BASE_URL}/password-recovery`, {
+            const response = await apiService.request('/password-recovery', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email: formData.email }),
             });
             const data = await response.json();

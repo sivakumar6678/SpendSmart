@@ -1,11 +1,19 @@
 import { Button } from '@mui/material';
+import { useEffect, useState } from 'react';
+import { apiService } from '../services/api';
 import { Link } from 'react-router-dom';
 import { East, AccountBalanceWalletOutlined, PieChartOutline, SavingsOutlined } from '@mui/icons-material';
 import Brand from '../Brand';
 import './Home.css';
 
 export default function HomeComponent() {
-  const signedIn = Boolean(localStorage.getItem('token'));
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => {
+    let active = true;
+    apiService.auth.session().then(() => { if (active) setSignedIn(true); })
+      .catch(() => { if (active) setSignedIn(false); });
+    return () => { active = false; };
+  }, []);
   return <div className="spend-home">
     <header className="spend-home-nav">
       <Brand />

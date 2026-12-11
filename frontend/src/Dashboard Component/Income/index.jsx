@@ -3,7 +3,7 @@ import EntryDetails from '../workspace/EntryDetails';
 import AccountSelect from '../workspace/AccountSelect';
 import { useSearchParams } from 'react-router-dom';
 import AdvancedFilters from '../components/Transactions/AdvancedFilters';
-import { API_BASE_URL } from '../../services/api.js';
+import { apiService } from '../../services/api.js';
 import { useState, useEffect } from "react";
 import {
     TextField,
@@ -84,17 +84,7 @@ const IncomeForm = ({ onSuccess }) => {
         e.preventDefault();
         setLoading(true);
         try {
-            const token = localStorage.getItem('token');
-            const response = await fetch(`${API_BASE_URL}/add-income`, {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ ...income, source: income.source.trim() }),
-            });
-
-            if (!response.ok) { const failure = await response.json(); throw new Error(failure.error || failure.message || 'Failed to add income'); }
+            await apiService.income.add({ ...income, source: income.source.trim() });
 
             setMessage("Income added successfully!");
             setSeverity("success");
@@ -120,18 +110,7 @@ const IncomeForm = ({ onSuccess }) => {
 
     const fetchUserIncome = async () => {
         try {
-            const token = localStorage.getItem('token');
-            const response = await fetch(`${API_BASE_URL}/get-user-income`, {
-                method: 'GET',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json'
-                }
-            });
-
-            if (!response.ok) throw new Error('Failed to fetch income data');
-
-            const data = await response.json();
+            const data = await apiService.income.getAll();
             setOriginalIncome(data.recentIncome);
             setRecentIncome(data.recentIncome);
             setTotalMonthlyIncome(data.totalMonthlyIncome);

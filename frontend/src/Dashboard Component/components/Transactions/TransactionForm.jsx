@@ -67,6 +67,10 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
         ...formData,
         amount: String(formData.amount)
       };
+      // The shared API validator rejects an empty label even when that label
+      // belongs to the other transaction type.
+      if (type === 'income') delete transactionData.category;
+      else delete transactionData.source;
 
       if (type === 'expense') {
         await updateTransaction(transaction.id, transactionData);

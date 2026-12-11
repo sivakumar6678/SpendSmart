@@ -3,7 +3,7 @@
  * All API calls go through this service for consistency
  */
 
-export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5000/api';
+export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 export const profileImageUrl = (path) => path
   ? new URL(path, new URL(API_BASE_URL, window.location.origin).origin).href
@@ -14,16 +14,16 @@ class ApiService {
     this.baseURL = API_BASE_URL;
   }
 
-  getToken() {
-    return localStorage.getItem('token');
+  getCsrfToken() {
+    const cookie = document.cookie.split('; ').find(part => part.startsWith('spendsmart_csrf='));
+    return cookie ? decodeURIComponent(cookie.split('=').slice(1).join('=')) : null;
   }
 
-  getHeaders(includeContentType = true) {
+  getHeaders(includeContentType = true, method = 'GET') {
     const headers = {};
-    const token = this.getToken();
-
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) {
+      const csrf = this.getCsrfToken();
+      if (csrf) headers['X-CSRF-TOKEN'] = csrf;
     }
 
     if (includeContentType) {
@@ -34,8 +34,7 @@ class ApiService {
   }
 
   async handleResponse(response) {
-    if (response.status === 401 && window.location.pathname.startsWith('/dashboard') && this.getToken()) {
-      localStorage.removeItem('token');
+    if (response.status === 401 && window.location.pathname.startsWith('/dashboard')) {
       window.location.replace('/login');
     }
     if (!response.ok) {
@@ -46,50 +45,44 @@ class ApiService {
   }
 
   // Generic request methods
-  async get(endpoint) {
-    const response = await fetch(`${this.baseURL}${endpoint}`, {
-      method: 'GET',
-      headers: this.getHeaders(),
+  request(endpoint, options = {}) {
+    const method = options.method || 'GET';
+    return fetch(`${this.baseURL}${endpoint}`, {
+      ...options,
+      credentials: 'include',
+      headers: { ...this.getHeaders(!(options.body instanceof FormData), method), ...options.headers },
     });
+  }
+
+  async get(endpoint) {
+    const response = await this.request(endpoint);
     return this.handleResponse(response);
   }
 
   async post(endpoint, data) {
-    const response = await fetch(`${this.baseURL}${endpoint}`, {
+    const response = await this.request(endpoint, {
       method: 'POST',
-      headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
     return this.handleResponse(response);
   }
 
   async put(endpoint, data) {
-    const response = await fetch(`${this.baseURL}${endpoint}`, {
+    const response = await this.request(endpoint, {
       method: 'PUT',
-      headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
     return this.handleResponse(response);
   }
 
   async delete(endpoint) {
-    const response = await fetch(`${this.baseURL}${endpoint}`, {
-      method: 'DELETE',
-      headers: this.getHeaders(),
-    });
+    const response = await this.request(endpoint, { method: 'DELETE' });
     return this.handleResponse(response);
   }
 
   async postFormData(endpoint, formData) {
-    const headers = {};
-    const token = this.getToken();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const response = await fetch(`${this.baseURL}${endpoint}`, {
+    const response = await this.request(endpoint, {
       method: 'POST',
-      headers,
       body: formData,
     });
     return this.handleResponse(response);
@@ -100,6 +93,8 @@ class ApiService {
     login: (email, password) => this.post('/login', { email, password }),
     signup: (data) => this.post('/signup', data),
     resetPassword: (data) => this.post('/reset-password', data),
+    session: () => this.get('/session'),
+    logout: () => this.post('/logout', {}),
   };
 
   // User endpoints

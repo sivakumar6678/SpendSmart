@@ -10,7 +10,7 @@ def register_validation(app):
 
     @app.before_request
     def validate_text_fields():
-        if request.endpoint not in endpoints:
+        if request.method not in {'POST', 'PUT', 'PATCH'} or request.endpoint not in endpoints:
             return
         data = request.get_json(silent=True)
         if not isinstance(data, dict):

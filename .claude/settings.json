@@ -1,0 +1,7 @@
+{
+     "env": {
+    "ANTHROPIC_BASE_URL": "http://localhost:20128/v1",
+    "ANTHROPIC_AUTH_TOKEN": "sk-72589b7d6aadbee8-6c0bca-e40536a6",
+    "ANTHROPIC_MODEL": "auto/best-coding"
+  }
+}

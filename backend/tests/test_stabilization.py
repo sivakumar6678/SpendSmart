@@ -1,7 +1,8 @@
 import os
+import time
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from base64 import b64decode
@@ -40,7 +41,13 @@ class SpendSmartTests(unittest.TestCase):
             upgrade()
 
     def call(self, method, endpoint, status, headers=None, **options):
-        response = self.client.open('/api/' + endpoint, method=method, headers=headers, **options)
+        client = headers if headers is not None else self.client
+        request_headers = {}
+        if method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+            csrf = client.get_cookie('spendsmart_csrf')
+            if csrf:
+                request_headers['X-CSRF-TOKEN'] = csrf.value
+        response = client.open('/api/' + endpoint, method=method, headers=request_headers, **options)
         self.assertEqual(response.status_code, status, response.get_data(as_text=True))
         return response.get_json()
 
@@ -50,8 +57,12 @@ class SpendSmartTests(unittest.TestCase):
         return user
 
     def login(self, user):
-        result = self.call('POST', 'login', 200, json=user)
-        return {'Authorization': 'Bearer ' + result['token']}
+        client = self.app.test_client()
+        response = client.post('/api/login', json=user)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertNotIn('token', response.get_json())
+        self.assertIsNotNone(client.get_cookie('spendsmart_access', path='/api'))
+        return client
 
     def entry(self, endpoint, headers, amount='0.10', date='2026-01-01'):
         self.call('POST', endpoint, 200, headers=headers, json={
@@ -240,7 +251,10 @@ class SpendSmartTests(unittest.TestCase):
         user = self.register('logout')
         first = self.login(user)
         second = self.login(user)
+        old_cookie = first.get_cookie('spendsmart_access', path='/api').value
         self.call('POST', 'logout', 200, headers=first, json={})
+        self.call('GET', 'user-data', 401, headers=first)
+        first.set_cookie('spendsmart_access', old_cookie, path='/api')
         self.call('GET', 'user-data', 401, headers=first)
         self.call('GET', 'user-data', 200, headers=second)
 
@@ -357,6 +371,18 @@ class SpendSmartTests(unittest.TestCase):
                 'Origin': origin, 'Access-Control-Request-Method': 'POST',
             })
             self.assertEqual(response.headers.get('Access-Control-Allow-Origin'), expected)
+            self.assertEqual(response.headers.get('Access-Control-Allow-Credentials'), 'true' if expected else None)
+
+    def test_financial_write_preflight_is_not_json_validated(self):
+        for endpoint, method in [('add-income', 'POST'), ('add-expense', 'POST'),
+                                 ('incomes/1', 'PUT'), ('transactions/1', 'PUT')]:
+            response = self.client.options('/api/' + endpoint, headers={
+                'Origin': 'http://localhost:5173',
+                'Access-Control-Request-Method': method,
+                'Access-Control-Request-Headers': 'authorization,content-type',
+            })
+            self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+            self.assertEqual(response.headers.get('Access-Control-Allow-Origin'), 'http://localhost:5173')
 
     def test_transaction_filters_paginate(self):
         headers = self.login(self.register('alice'))
@@ -413,3 +439,54 @@ class SpendSmartTests(unittest.TestCase):
     def test_token_expiration_with_naive_database_timestamp(self):
         self.assertFalse(PasswordResetToken(expires_at=datetime(2000, 1, 1)).is_valid())
         self.assertTrue(PasswordResetToken(expires_at=datetime(2100, 1, 1)).is_valid())
+
+    def test_cookie_session_flags_and_csrf(self):
+        user = self.register('cookieuser')
+        client = self.app.test_client()
+        response = client.post('/api/login', json=user)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('token', response.get_json())
+        cookies = response.headers.getlist('Set-Cookie')
+        access = next(value for value in cookies if value.startswith('spendsmart_access='))
+        csrf = next(value for value in cookies if value.startswith('spendsmart_csrf='))
+        self.assertIn('HttpOnly', access)
+        self.assertIn('SameSite=Lax', access)
+        self.assertIn('Path=/api', access)
+        self.assertNotIn('HttpOnly', csrf)
+        self.assertEqual(client.get('/api/session').status_code, 200)
+        body = dict(source='Salary', amount='1.25', date='2026-01-01', paymentMethod='Cash')
+        self.assertEqual(client.post('/api/add-income', json=body).status_code, 401)
+        self.call('POST', 'add-income', 200, headers=client, json=body)
+        row = self.call('GET', 'incomes/filter', 200, headers=client)['incomes'][0]
+        self.assertEqual(client.put(f"/api/incomes/{row['id']}", json={'amount': '2.00'}).status_code, 401)
+        self.assertEqual(client.delete(f"/api/incomes/{row['id']}").status_code, 401)
+        self.call('POST', 'logout', 200, headers=client, json={})
+        self.assertIsNone(client.get_cookie('spendsmart_access', path='/api'))
+        self.assertEqual(client.get('/api/session').status_code, 401)
+        self.app.config['JWT_COOKIE_SECURE'] = True
+        secure = self.app.test_client().post('/api/login', json=user)
+        secure_access = next(value for value in secure.headers.getlist('Set-Cookie') if value.startswith('spendsmart_access='))
+        self.assertIn('Secure', secure_access)
+
+    def test_expired_cookie_and_bearer_header_are_rejected(self):
+        user = self.register('expiry')
+        self.app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(seconds=1)
+        client = self.app.test_client()
+        self.assertEqual(client.post('/api/login', json=user).status_code, 200)
+        time.sleep(2)
+        self.assertEqual(client.get('/api/session').status_code, 401)
+        self.app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=1)
+        from flask_jwt_extended import create_access_token
+        with self.app.app_context():
+            token = create_access_token(identity=str(User.query.one().id))
+        self.assertEqual(self.client.get('/api/session', headers={'Authorization': 'Bearer ' + token}).status_code, 401)
+
+    def test_cookie_sessions_keep_financial_users_separate(self):
+        alice = self.login(self.register('owner'))
+        bob = self.login(self.register('visitor'))
+        self.entry('add-income', alice, '7.50')
+        row = self.call('GET', 'incomes/filter', 200, headers=alice)['incomes'][0]
+        self.assertEqual(self.call('GET', 'incomes/filter', 200, headers=bob)['incomes'], [])
+        self.call('GET', f"incomes/{row['id']}", 404, headers=bob)
+        self.call('PUT', f"incomes/{row['id']}", 404, headers=bob, json={'amount': '99.00'})
+        self.call('DELETE', f"incomes/{row['id']}", 404, headers=bob)

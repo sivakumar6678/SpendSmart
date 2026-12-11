@@ -20,6 +20,11 @@ echo ""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# Non-interactive shells do not load NVM automatically.
+if ! command -v npm &> /dev/null && [ -s "$HOME/.nvm/nvm.sh" ]; then
+    source "$HOME/.nvm/nvm.sh"
+fi
+
 # Check prerequisites
 if ! command -v python3 &> /dev/null; then
     echo -e "${RED}Error: python3 not installed${NC}"
@@ -36,16 +41,15 @@ echo "----------------------------------------"
 
 cd "$SCRIPT_DIR/backend"
 
-# Create virtual environment if not exists
-if [ ! -d "venv" ]; then
+# Use a fresh local environment; copied legacy venv directories are not portable.
+if [ ! -x ".venv/bin/python" ]; then
     echo -e "${BLUE}Creating Python virtual environment...${NC}"
-    python3 -m venv venv
+    python3 -m venv .venv
 fi
 
-# Activate and install
-source venv/bin/activate
 echo -e "${BLUE}Installing Python dependencies...${NC}"
-pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip check
 
 # Check .env
 if [ ! -f ".env" ]; then

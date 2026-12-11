@@ -3,7 +3,7 @@ import EntryDetails from '../workspace/EntryDetails';
 import AccountSelect from '../workspace/AccountSelect';
 import { useSearchParams } from 'react-router-dom';
 import AdvancedFilters from '../components/Transactions/AdvancedFilters';
-import { API_BASE_URL } from '../../services/api.js';
+import { apiService } from '../../services/api.js';
 import { useState, useEffect } from "react";
 import {
     TextField,
@@ -51,7 +51,7 @@ const ExpenseForm = ({ onSuccess }) => {
         category: "",
         amount: "",
         date: "",
-        paymentMethod: "",
+        paymentMethod: "Cash",
         notes: "",
     });
 
@@ -77,19 +77,10 @@ const ExpenseForm = ({ onSuccess }) => {
         e.preventDefault();
         setLoading(true);
         try {
-            const token = localStorage.getItem("token");
-            const response = await fetch(`${API_BASE_URL}/add-expense`, {
-                method: "POST",
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify(expense),
-            });
-            if (!response.ok) throw new Error("Failed to add expense");
+            await apiService.expense.add(expense);
             setMessage("Expense added successfully!");
             setSeverity("success");
-            setExpense({ category: "", amount: "", date: "", paymentMethod: "", notes: "" });
+            setExpense({ category: "", amount: "", date: "", paymentMethod: "Cash", notes: "" });
             setShowForm(false);
             fetchUserExpenses();
             if (onSuccess) onSuccess();
@@ -102,14 +93,8 @@ const ExpenseForm = ({ onSuccess }) => {
     };
 
     const fetchUserExpenses = async () => {
-        const token = localStorage.getItem("token");
         try {
-            const response = await fetch(`${API_BASE_URL}/get-user-expenses`, {
-                method: "GET",
-                headers: { Authorization: `Bearer ${token}` },
-            });
-            if (!response.ok) throw new Error("Failed to fetch expenses");
-            const data = await response.json();
+            const data = await apiService.expense.getAll();
             setOriginalExpenses(data.recentExpenses);
             setRecentExpenses(data.recentExpenses);
             setTotalMonthlyExpense(data.totalMonthlyExpenses);

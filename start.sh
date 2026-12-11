@@ -19,6 +19,9 @@ echo ""
 # Get script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+if ! command -v npm &> /dev/null && [ -s "$HOME/.nvm/nvm.sh" ]; then
+    source "$HOME/.nvm/nvm.sh"
+fi
 
 # Check prerequisites
 if ! command -v python3 &> /dev/null; then
@@ -32,14 +35,14 @@ if ! command -v npm &> /dev/null; then
 fi
 
 # Check if venv exists
-if [ ! -d "$SCRIPT_DIR/backend/venv" ]; then
+if [ ! -x "$SCRIPT_DIR/backend/.venv/bin/python" ]; then
     echo -e "${RED}Error: Virtual environment not found!${NC}"
     echo -e "${YELLOW}Run ./setup.sh first to set up the project${NC}"
     exit 1
 fi
 
 # Check if node_modules exists
-if [ ! -d "$SCRIPT_DIR/frontend/node_modules" ]; then
+if [ ! -x "$SCRIPT_DIR/frontend/node_modules/.bin/vite" ]; then
     echo -e "${RED}Error: node_modules not found!${NC}"
     echo -e "${YELLOW}Run ./setup.sh first to set up the project${NC}"
     exit 1
@@ -61,12 +64,12 @@ trap 'exit 143' TERM
 
 cd "$SCRIPT_DIR/backend"
 echo "Starting backend at http://127.0.0.1:5000"
-venv/bin/python -m flask --app app run --host 127.0.0.1 &
+.venv/bin/python -m flask --app app run --host 127.0.0.1 &
 BACKEND_PID=$!
 
 cd "$SCRIPT_DIR/frontend"
 echo "Starting frontend at http://localhost:5173"
-node node_modules/vite/bin/vite.js --strictPort &
+./node_modules/.bin/vite --strictPort &
 FRONTEND_PID=$!
 
 wait -n "$BACKEND_PID" "$FRONTEND_PID"

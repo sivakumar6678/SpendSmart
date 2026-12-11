@@ -1,5 +1,5 @@
 import PropTypes from 'prop-types';
-import { API_BASE_URL, profileImageUrl } from '../../services/api.js';
+import { apiService, profileImageUrl } from '../../services/api.js';
 import { useState } from 'react';
 import {
   Typography, Box, TextField, Button, MenuItem,
@@ -41,9 +41,6 @@ const EditProfileSection = ({ userData, onUpdateProfile, onCancel }) => {
     setLoading(true);
 
     try {
-      const token = localStorage.getItem('token');
-      if (!token) throw new Error('Not authenticated. Please log in again.');
-
       // Use FormData because the route accepts multipart (for image upload)
       const data = new FormData();
       data.append('fullName', formData.fullName);
@@ -53,20 +50,7 @@ const EditProfileSection = ({ userData, onUpdateProfile, onCancel }) => {
         data.append('profileImage', profileImage);
       }
 
-      const response = await fetch(`${API_BASE_URL}/update-profile`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          // Do NOT set Content-Type — browser sets it automatically with boundary for FormData
-        },
-        body: data,
-      });
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.error || 'Failed to update profile');
-      }
+      await apiService.user.updateProfile(data);
 
       setSuccess('Profile updated successfully!');
       // Notify parent to refresh user data

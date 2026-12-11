@@ -34,8 +34,8 @@ export default function Schedules() {
     try {
       const { item, action } = confirm;
       if (action === 'pause' || action === 'resume') {
-        const response = await fetch(`${apiService.baseURL}/schedules/${item.id}`, {
-          method: 'PATCH', headers: apiService.getHeaders(), body: JSON.stringify({ active: action === 'resume' }),
+        const response = await apiService.request(`/schedules/${item.id}`, {
+          method: 'PATCH', body: JSON.stringify({ active: action === 'resume' }),
         });
         await apiService.handleResponse(response);
       } else {
