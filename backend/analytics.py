@@ -6,7 +6,13 @@ GET /analytics?preset=daily|weekly|monthly|quarterly|yearly|salary|custom
 Actual recorded data only — no forecasts. Expense sums always use the
 signed refund-aware expression from routes.expense_amount(); income,
 transfers, loan principal, card settlements and pocket reservations
-never enter income/expense totals (Module 01 safeguards). Savings
+never enter income/expense totals (Module 01 safeguards).
+AUDIT-R1 (user decision 2026-12-12): derived loan interest joins
+period totals exactly once — paid interest under category 'Interest',
+received interest under source 'Interest', method 'Loan' for both —
+in totals, breakdowns and the weekday pattern (paid interest on its
+repayment day; essential/optional split keeps category meaning, so
+interest counts as optional). Savings
 visibility follows the module rule: savings-account/goal figures are
 returned as null unless includeSavings=1 explicitly requests them.
 
@@ -20,15 +26,19 @@ from decimal import Decimal
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from accounts import _account_balances, _card_totals, _loan_totals
+from accounts import INTEREST_LABEL, LOAN_METHOD, _account_balances, _card_totals, _loan_totals
 from extensions import db
-from models import (Account, CreditCard, Income, Loan, SavingsPocket,
-                    SavingGoal, Schedule, Transaction)
+from models import (Account, CreditCard, CreditCardPayment, Income, Loan, LoanRepayment,
+                    SavingsPocket, SavingGoal, Schedule, ScheduleOccurrence, Transaction)
 from money import ZERO_MONEY
-from routes import ESSENTIAL_CATEGORIES, expense_amount
+from routes import (ESSENTIAL_CATEGORIES, _scalar_sum, expense_amount,
+                    loan_interest_in_window)
 
 analytics_bp = Blueprint('analytics', __name__)
-PRESETS = ('daily', 'weekly', 'monthly', 'quarterly', 'yearly', 'salary', 'custom')
+# AUDIT-R2 (user decision 2026-12-12): 'salary' removed until per-user
+# cycle settings exist — a hardcoded day-1 month is indistinguishable
+# from 'monthly' and misleads. preset=salary now returns 400.
+PRESETS = ('daily', 'weekly', 'monthly', 'quarterly', 'yearly', 'custom')
 
 
 def _month_window(year, month):
@@ -69,10 +79,6 @@ def _resolve_period():
         return preset, start, end, {}
     if preset == 'yearly':
         return preset, date(year, 1, 1), date(year + 1, 1, 1), {}
-    if preset == 'salary':
-        # Salary cycle anchored on the 1st: the cycle containing `anchor`
-        # runs from the 1st of its month to the 1st of the next.
-        return preset, *_month_window(anchor_date.year, anchor_date.month), {}
     # custom
     try:
         start = date.fromisoformat(request.args.get('start', ''))
@@ -89,6 +95,118 @@ def _resolve_period():
 def _sum(model_query, column):
     value = model_query.with_entities(db.func.sum(column)).scalar()
     return value if value is not None else ZERO_MONEY
+
+
+def _window_totals(user_id, start, end):
+    """Lightweight (income, expenses) for an arbitrary window — used by
+    the previous-period comparison (interest folded in, refunds net)."""
+    paid_q, received_q = loan_interest_in_window(user_id, LoanRepayment.date, start, end)
+    income = _sum(Income.query.filter(Income.user_id == user_id,
+                                      Income.date >= start, Income.date < end),
+                  Income.amount) + _scalar_sum(received_q)
+    expenses = _sum(Transaction.query.filter(Transaction.user_id == user_id,
+                                             Transaction.date >= start, Transaction.date < end),
+                    expense_amount()) + _scalar_sum(paid_q)
+    return income, expenses
+
+
+def _drilldown(user_id, start, end):
+    """Phase 4.2 (user decision 2026-12-12): subcategory breakdowns per
+    expense category and income source for the window. Entries without
+    a subcategory land in the '(unclassified)' row so level sums always
+    reconcile with the parent breakdown. Opt-in via ?drilldown=1 to
+    keep the default payload lean; absent/0 returns None."""
+    if request.args.get('drilldown', '0') != '1':
+        return None
+    from models import Category
+    def grouped(model, parent_column, signed):
+        rows = (db.session.query(parent_column, Transaction.subcategory_id if model is Transaction else Income.subcategory_id,
+                                 db.func.sum(signed), db.func.count(model.id))
+                .filter(model.user_id == user_id, model.date >= start, model.date < end)
+                .group_by(parent_column, model.subcategory_id).all())
+        sub_names = {}
+        sub_ids = {r[1] for r in rows if r[1]}
+        if sub_ids:
+            sub_names = {c.id: c.name for c in Category.query.filter(
+                Category.id.in_(sub_ids), Category.user_id == user_id).all()}
+        grouped_rows = {}
+        for parent, sub_id, total, count in rows:
+            label = sub_names.get(sub_id, '(unclassified)')
+            grouped_rows.setdefault(parent or '', []).append(
+                dict(label=label, subcategoryId=sub_id, amount=total or ZERO_MONEY,
+                     count=count or 0))
+        for subs in grouped_rows.values():
+            subs.sort(key=lambda r: (-r['amount'], r['label']))
+        return grouped_rows
+    return dict(
+        expenseSubcategories=grouped(Transaction, Transaction.category, expense_amount()),
+        incomeSubcategories=grouped(Income, Income.source, Income.amount))
+
+
+def _previous_comparison(user_id, start, end, include_savings, cur_income,
+                         cur_expenses, cur_net, cur_categories, cur_sources):
+    """Phase 4.3: equal-length window immediately before `start`, with
+    per-total and per-category/source deltas. `unequal` flags when the
+    previous window's completeness differs (in-progress/partial), so
+    deltas are never silently compared across unequal footing."""
+    length = end - start
+    prev_end = start
+    prev_start = start - length
+    prev_income, prev_expenses = _window_totals(user_id, prev_start, prev_end)
+    prev_net = prev_income - prev_expenses
+    today = datetime.now().date()
+    prev_complete = prev_end <= today  # a fully-past window
+    cur_complete = not (start <= today < end or start > today)
+
+    def deltas(current_rows, prev_rows):
+        prev_map = {r['label']: r['amount'] for r in prev_rows}
+        out = []
+        for row in current_rows:
+            prev_amount = prev_map.get(row['label'], ZERO_MONEY)
+            out.append(dict(label=row['label'], current=row['amount'],
+                            previous=prev_amount,
+                            delta=row['amount'] - prev_amount))
+        for label, amount in prev_map.items():
+            if label not in {r['label'] for r in current_rows}:
+                out.append(dict(label=label, current=ZERO_MONEY, previous=amount,
+                                delta=-amount))
+        out.sort(key=lambda r: (-abs(r['delta']), r['label']))
+        return out
+
+    prev_categories = _breakdown(Transaction, Transaction.category, expense_amount(),
+                                 user_id, prev_start, prev_end)
+    paid_q, _ = loan_interest_in_window(user_id, LoanRepayment.date, prev_start, prev_end)
+    interest_paid_prev = _scalar_sum(paid_q)
+    if interest_paid_prev > 0:
+        found = False
+        for row in prev_categories:
+            if row['label'] == INTEREST_LABEL:
+                row['amount'] = (row['amount'] or ZERO_MONEY) + interest_paid_prev
+                found = True
+        if not found:
+            prev_categories.append(dict(label=INTEREST_LABEL, amount=interest_paid_prev, count=0))
+    prev_sources = _breakdown(Income, Income.source, Income.amount,
+                              user_id, prev_start, prev_end)
+    _, received_q = loan_interest_in_window(user_id, LoanRepayment.date, prev_start, prev_end)
+    interest_received_prev = _scalar_sum(received_q)
+    if interest_received_prev > 0:
+        found = False
+        for row in prev_sources:
+            if row['label'] == INTEREST_LABEL:
+                row['amount'] = (row['amount'] or ZERO_MONEY) + interest_received_prev
+                found = True
+        if not found:
+            prev_sources.append(dict(label=INTEREST_LABEL, amount=interest_received_prev, count=0))
+
+    return dict(
+        previousStart=prev_start.isoformat(), previousEndExclusive=prev_end.isoformat(),
+        previousComplete=prev_complete, currentComplete=cur_complete,
+        unequal=(prev_complete != cur_complete),
+        previousTotals=dict(income=prev_income, expenses=prev_expenses, net=prev_net),
+        deltas=dict(income=cur_income - prev_income, expenses=cur_expenses - prev_expenses,
+                    net=cur_net - prev_net),
+        categoryDeltas=deltas(cur_categories, prev_categories),
+        sourceDeltas=deltas(cur_sources, prev_sources))
 
 
 def _breakdown(model, label_column, amount_column, user_id, start, end, extra_filters=()):
@@ -123,17 +241,37 @@ def get_analytics():
                                    Income.date >= start, Income.date < end)
     expense_q = Transaction.query.filter(Transaction.user_id == user_id,
                                          Transaction.date >= start, Transaction.date < end)
-    total_income = _sum(income_q, Income.amount)
-    total_expenses = _sum(expense_q, expense_amount())
+    # AUDIT-R1: derived loan interest folded in exactly once per side.
+    paid_q, received_q = loan_interest_in_window(user_id, LoanRepayment.date, start, end)
+    interest_paid = _scalar_sum(paid_q)
+    interest_received = _scalar_sum(received_q)
+
+    total_income = _sum(income_q, Income.amount) + interest_received
+    total_expenses = _sum(expense_q, expense_amount()) + interest_paid
     net = total_income - total_expenses
 
+    def fold(rows, label, extra):
+        if extra <= 0:
+            return rows
+        for row in rows:
+            if row['label'] == label:
+                row['amount'] = (row['amount'] or ZERO_MONEY) + extra
+                row['count'] = (row.get('count') or 0) + 1
+                return rows
+        rows.append(dict(label=label, amount=extra, count=1))
+        return rows
+
     income_sources = _breakdown(Income, Income.source, Income.amount, user_id, start, end)
+    fold(income_sources, INTEREST_LABEL, interest_received)
     categories = _breakdown(Transaction, Transaction.category, expense_amount(),
                             user_id, start, end)
+    fold(categories, INTEREST_LABEL, interest_paid)
     payment_methods = _breakdown(Transaction, Transaction.payment_method, expense_amount(),
                                  user_id, start, end)
+    fold(payment_methods, LOAN_METHOD, interest_paid)
     income_methods = _breakdown(Income, Income.payment_method, Income.amount,
                                 user_id, start, end)
+    fold(income_methods, LOAN_METHOD, interest_received)
 
     # Weekday pattern (0=Mon..6=Sun) from recorded dates — actuals only.
     # Dialect-aware: MySQL WEEKDAY() is Mon=0; SQLite strftime('%w') is
@@ -153,6 +291,25 @@ def get_analytics():
             continue
         index = int(raw_day) if is_mysql else (int(raw_day) + 6) % 7
         weekday_totals[index] += total
+    # AUDIT-R1: paid interest lands on its repayment weekday. The
+    # weekday function must reference loan_repayments.date here (the
+    # Transaction.dated expression above would not render in this FROM).
+    if is_mysql:
+        interest_weekday_expr = db.func.weekday(LoanRepayment.date)
+    else:
+        interest_weekday_expr = db.func.strftime('%w', LoanRepayment.date)
+    interest_weekday_rows = (db.session.query(interest_weekday_expr, db.func.sum(LoanRepayment.interest_amount))
+                             .select_from(LoanRepayment.__table__.join(
+                                 Loan.__table__, Loan.id == LoanRepayment.loan_id))
+                             .filter(LoanRepayment.user_id == user_id,
+                                     Loan.direction == 'borrowed',
+                                     LoanRepayment.date >= start, LoanRepayment.date < end)
+                             .group_by(interest_weekday_expr).all())
+    for raw_day, total in interest_weekday_rows:
+        if total is None:
+            continue
+        index = int(raw_day) if is_mysql else (int(raw_day) + 6) % 7
+        weekday_totals[index] += total
 
     # Essential vs optional split (same documented essential set as 3.3).
     essential_total = _sum(
@@ -160,19 +317,25 @@ def get_analytics():
         expense_amount())
     optional_total = total_expenses - essential_total
 
-    # Recurring vs one-time: expenses whose notes match a schedule title
-    # recorded via occurrences carry the schedule title in notes (see
-    # schedules._materialize). Match on (title) via ScheduleOccurrence
-    # linkage is indirect, so use the documented notes convention plus
-    # an explicit join fallback: entries created from schedules have
-    # notes == schedule title for the same user.
-    schedule_titles = db.session.query(Schedule.title).filter(
-        Schedule.user_id == user_id).all()
-    recurring_total = ZERO_MONEY
-    if schedule_titles:
-        titles = [t[0] for t in schedule_titles]
-        recurring_total = _sum(
-            expense_q.filter(Transaction.notes.in_(titles)), expense_amount())
+    # Recurring vs one-time (AUDIT-R2): entries materialized from
+    # schedules are identified through the durable occurrence linkage
+    # (schedule_occurrences.entry_id), summed with the signed
+    # refund-aware expression and restricted to this period by the
+    # entry's own date. Unlinked historical rows (backfill could not
+    # match unambiguously) are excluded — they surface as one-time.
+    from sqlalchemy import case as _case
+    recurring_rows = (db.session.query(
+        db.func.sum(_case((Transaction.refund_of.isnot(None), -Transaction.amount),
+                          else_=Transaction.amount)))
+        .join(ScheduleOccurrence,
+              (ScheduleOccurrence.entry_id == Transaction.id)
+              & (ScheduleOccurrence.entry_kind == 'expense'))
+        .join(Schedule, Schedule.id == ScheduleOccurrence.schedule_id)
+        .filter(Schedule.user_id == user_id,
+                Transaction.user_id == user_id,
+                Transaction.date >= start, Transaction.date < end)
+        .scalar())
+    recurring_total = recurring_rows or ZERO_MONEY
 
     # Wallet / account analysis (derived balances as of period end).
     balances = _account_balances(user_id, end - timedelta(days=1))
@@ -189,31 +352,65 @@ def get_analytics():
     ).filter(SavingsPocket.user_id == user_id).group_by(SavingsPocket.account_id).all())
     total_reserved = sum(reserved_by_account.values(), ZERO_MONEY) if include_savings else None
 
-    # Credit utilization + debt (principal/interest kept separate).
+    # Credit utilization + debt (AUDIT-R2, user decision 2026-12-12):
+    # per-card/per-loan figures below are AS OF period end
+    # (endExclusive): charges/refunds and payments/repayments dated
+    # < endExclusive count; later activity does not. The `current`
+    # block carries today's all-time figures, explicitly labeled.
+    from accounts import _signed_charge_amount
     cards = []
     total_outstanding = ZERO_MONEY
     total_limit = ZERO_MONEY
+    current_card_outstanding = ZERO_MONEY
     for card in CreditCard.query.filter_by(user_id=user_id).all():
-        charges, payments = _card_totals(user_id, card)
-        outstanding = charges - payments
+        charges_eop = db.session.query(
+            db.func.sum(_signed_charge_amount())).filter(
+            Transaction.user_id == user_id, Transaction.card_id == card.id,
+            Transaction.date < end).scalar() or ZERO_MONEY
+        payments_eop = db.session.query(db.func.sum(CreditCardPayment.amount)).filter(
+            CreditCardPayment.user_id == user_id, CreditCardPayment.card_id == card.id,
+            CreditCardPayment.date < end).scalar() or ZERO_MONEY
+        outstanding = charges_eop - payments_eop
         total_outstanding += outstanding
         total_limit += card.credit_limit
+        charges_now, payments_now = _card_totals(user_id, card)
+        current_card_outstanding += charges_now - payments_now
         cards.append(dict(id=card.id, name=card.name, creditLimit=card.credit_limit,
                           outstanding=outstanding,
-                          availableCredit=card.credit_limit - outstanding))
+                          availableCredit=card.credit_limit - outstanding,
+                          currentOutstanding=charges_now - payments_now))
     loans = []
     debt_principal = ZERO_MONEY
     debt_interest_repaid = ZERO_MONEY
+    current_debt_principal = ZERO_MONEY
+    current_lent_outstanding = ZERO_MONEY
     for loan in Loan.query.filter_by(user_id=user_id).all():
-        repaid_principal, repaid_interest = _loan_totals(user_id, loan)
-        outstanding_principal = loan.principal_amount - repaid_principal
+        repaid_principal_eop, repaid_interest_eop = db.session.query(
+            db.func.sum(LoanRepayment.principal_amount),
+            db.func.sum(LoanRepayment.interest_amount)).filter(
+            LoanRepayment.user_id == user_id, LoanRepayment.loan_id == loan.id,
+            LoanRepayment.date < end).one()
+        repaid_principal_eop = repaid_principal_eop or ZERO_MONEY
+        repaid_interest_eop = repaid_interest_eop or ZERO_MONEY
+        # Loans starting after period end have no period-end footprint.
+        outstanding_eop = (ZERO_MONEY if loan.start_date >= end
+                           else loan.principal_amount - repaid_principal_eop)
         if loan.direction == 'borrowed':
-            debt_principal += outstanding_principal
-        debt_interest_repaid += repaid_interest
+            debt_principal += outstanding_eop
+        debt_interest_repaid += repaid_interest_eop
+        repaid_principal, repaid_interest = _loan_totals(user_id, loan)
+        outstanding_now = loan.principal_amount - repaid_principal
+        if loan.direction == 'borrowed':
+            current_debt_principal += outstanding_now
+        else:
+            current_lent_outstanding += outstanding_now
         loans.append(dict(id=loan.id, name=loan.name, direction=loan.direction,
                           principalAmount=loan.principal_amount,
-                          repaidPrincipal=repaid_principal, repaidInterest=repaid_interest,
-                          outstandingPrincipal=outstanding_principal))
+                          repaidPrincipal=repaid_principal_eop,
+                          repaidInterest=repaid_interest_eop,
+                          outstandingPrincipal=outstanding_eop,
+                          currentOutstandingPrincipal=outstanding_now,
+                          currentRepaidInterest=repaid_interest))
 
     # Savings contributions in-period: approved goal allocations are the
     # recorded contributions (plans, not forecasts).
@@ -239,18 +436,43 @@ def get_analytics():
                               currentAmount=goal.current_amount, progressPercent=pct,
                               completed=goal.completed))
 
-    # Net worth snapshot (assets = account balances + lent outstanding;
-    # liabilities = card outstanding + borrowed outstanding). Savings
-    # accounts included only when requested; pocket reserves never add.
+    # Net worth at period end (AUDIT-R2): assets = account balances as
+    # of end-1 day + lent outstanding at period end; liabilities =
+    # card outstanding + borrowed outstanding, both as of period end.
+    # `current` carries today's snapshot separately, labeled as such.
     asset_accounts = sum((balances.get(a.id, ZERO_MONEY) for a in accounts
                           if include_savings or a.kind != 'savings'), ZERO_MONEY)
     lent_outstanding = sum((l['outstandingPrincipal'] for l in loans
                             if l['direction'] == 'lent'), ZERO_MONEY)
     net_worth = asset_accounts + lent_outstanding - total_outstanding - debt_principal
+    today_balances = _account_balances(user_id, today)
+    current_assets = sum((today_balances.get(a.id, ZERO_MONEY) for a in accounts
+                          if include_savings or a.kind != 'savings'), ZERO_MONEY)
+    current_net = (current_assets + current_lent_outstanding
+                   - current_card_outstanding - current_debt_principal)
+    current_block = dict(
+        asOf=today.isoformat(),
+        cardOutstanding=current_card_outstanding,
+        debtPrincipal=current_debt_principal,
+        lentOutstanding=current_lent_outstanding,
+        netWorth=current_net,
+        includesSavingsAccounts=include_savings)
+
+    # Phase 4.2 (user decision 2026-12-12): additive drill-down +
+    # previous-period comparison. Both blocks are opt-in query params;
+    # the base payload above is unchanged when they are absent.
+    drilldown = _drilldown(user_id, start, end)
+    comparison = None
+    if request.args.get('compare') == 'previous':
+        comparison = _previous_comparison(user_id, start, end, include_savings,
+                                          total_income, total_expenses, net,
+                                          categories, income_sources)
 
     return jsonify(
         preset=preset, start=start.isoformat(), endExclusive=end.isoformat(),
         days=days, complete=complete,
+        drilldown=drilldown,
+        comparison=comparison,
         totals=dict(income=total_income, expenses=total_expenses, net=net),
         incomeSources=income_sources, incomeMethods=income_methods,
         categories=categories, paymentMethods=payment_methods,
@@ -261,6 +483,9 @@ def get_analytics():
         wallets=wallets, reservedBalance=total_reserved,
         creditCards=cards, totalCardOutstanding=total_outstanding, totalCreditLimit=total_limit,
         loans=loans, debtPrincipal=debt_principal, debtInterestRepaid=debt_interest_repaid,
+        # AUDIT-R2: today's all-time debt snapshot, explicitly current
+        # (period-end figures above stay historical).
+        current=current_block,
         savingsContributions=savings_contributions,
         goals=goals if include_savings else None,
         netWorth=dict(assets=asset_accounts + lent_outstanding,

@@ -122,7 +122,7 @@ export default function PlannedExpenses() {
             ))}
           </TextField>
           <TextField size="small" label="Year" type="number" value={year} onChange={e => setYear(Number(e.target.value))} inputProps={{ min: 1900, max: 9998 }} />
-          {calendar && <strong>Month total (dated commitments): {money.format(calendar.monthTotal)}</strong>}
+          {calendar && <strong>Expected in: {money.format(calendar.expectedIn)} · Expected out: {money.format(calendar.expectedOut)}{calendar.truncated ? ' · (list truncated — more occurrences beyond the cap)' : ''}</strong>}
         </div>
         {!calendar?.events?.length && <EmptyState message="Nothing due this month." />}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>

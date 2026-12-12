@@ -1,5 +1,5 @@
 import { useAppContext } from '../../context/dashboardContext';
-import { moneyValue, sumMoney } from '../../workspace/money';
+import { formatMoney, moneyValue, sumMoney } from '../../workspace/money';
 import {
     Box,
     Typography,
@@ -194,7 +194,7 @@ function CategoriesSection() {
                                         </Box>
                                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                                             <Typography variant="body2" fontWeight="600">
-                                                ₹{moneyValue(amount).toFixed(2)}
+                                                {formatMoney(amount)}
                                             </Typography>
                                             <Chip
                                                 label={`${percentage.toFixed(1)}%`}
@@ -267,7 +267,7 @@ function CategoriesSection() {
                                         </Box>
                                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                                             <Typography variant="body2" fontWeight="600">
-                                                ₹{moneyValue(amount).toFixed(2)}
+                                                {formatMoney(amount)}
                                             </Typography>
                                             <Chip
                                                 label={`${percentage.toFixed(1)}%`}

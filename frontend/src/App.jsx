@@ -6,6 +6,8 @@ import HomeComponent from './Home Component';
 import LoginComponent from './Login Component';
 import LoadingIndicator from './Dashboard Component/components/common/LoadingIndicator';
 
+import PinGate from './Dashboard Component/workspace/PinGate';
+
 const Dashboard = lazy(() => import('./Dashboard Component/index.jsx'));
 
 function ProtectedDashboard() {
@@ -22,7 +24,9 @@ function ProtectedDashboard() {
 
   return (
     <Suspense fallback={<LoadingIndicator label="Loading dashboard…" />}>
-      <Dashboard />
+      <PinGate>
+        <Dashboard />
+      </PinGate>
     </Suspense>
   );
 }

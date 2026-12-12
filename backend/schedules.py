@@ -5,7 +5,7 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy.exc import IntegrityError
 
-from accounts import owned_account_id
+from accounts import PocketCapacityError, assert_pocket_capacity, owned_account_id
 from extensions import db
 from models import Schedule, ScheduleOccurrence, Income, Transaction
 from money import positive_amount
@@ -40,16 +40,41 @@ def _materialize(item, due, action):
     """Shared occurrence path (Checkpoint 3.4): compare-and-set advance,
     occurrence row, optional entry + audit — identical for manual and
     automatic recording so behaviour cannot diverge. Caller holds the
-    schedule row lock and commits. Returns True if processed now."""
+    schedule row lock and commits. Returns True if processed now.
+
+    AUDIT-R1: an expense occurrence that would breach pocket capacity
+    raises PocketCapacityError BEFORE the CAS advance/flush would have
+    committed, so the caller can leave next_due untouched (the
+    occurrence stays pending and is not silently dropped). Expense
+    schedules also serialize on the user row (standard lock order)."""
+    # AUDIT-R1: serialize expense recording on the user row (standard
+    # lock order), then prove capacity against the projected balance
+    # at the due date before advancing anything.
+    if action == 'record' and item.kind == 'expense':
+        from models import User as _User
+        _User.query.filter_by(id=item.user_id).with_for_update().first()
     existing = ScheduleOccurrence.query.filter_by(schedule_id=item.id, due_date=due).first()
     if existing:
         return False
+    if action == 'record' and item.kind == 'expense' and item.account_id is not None:
+        # AUDIT-R1 fix (user gate): unassigned (account-less) entries
+        # cannot breach any pocket; only account-funded ones are proved.
+        from accounts import _account_balances, _reserved_for
+        from money import ZERO_MONEY as _ZERO
+        balances = _account_balances(item.user_id, due)
+        reserved = _reserved_for(item.user_id, item.account_id)
+        projected = balances.get(item.account_id, _ZERO) - item.amount
+        if reserved > projected:
+            raise PocketCapacityError(
+                'This would spend money reserved in savings pockets. '
+                'Reduce the pocket reservation first.')
     following = next_date(due, item.frequency, item.anchor_date)
     changed = Schedule.query.filter_by(id=item.id, next_due=due, active=True).update(
         {Schedule.next_due: following}, synchronize_session=False)
     if changed != 1:
         return False
-    db.session.add(ScheduleOccurrence(schedule_id=item.id, due_date=due, action=action))
+    occurrence = ScheduleOccurrence(schedule_id=item.id, due_date=due, action=action)
+    db.session.add(occurrence)
     if action == 'record':
         model = Income if item.kind == 'income' else Transaction
         label = {'source': item.label} if item.kind == 'income' else {'category': item.label}
@@ -57,14 +82,24 @@ def _materialize(item, due, action):
                         date=due, payment_method=item.payment_method, notes=item.title, **label)
         db.session.add(created)
         db.session.flush()
+        # AUDIT-R2: durable linkage (analytics joins through this).
+        occurrence.entry_id = created.id
+        occurrence.entry_kind = item.kind
         from entry_changes import record_change, snapshot
         record_change(item.user_id, item.kind, created.id, 'create', None,
                       snapshot(created, item.kind))
+        if item.kind == 'expense':
+            assert_pocket_capacity(item.user_id, item.account_id, due)
     return True
 
 
 def _process_automatic(user_id):
-    """Materialize due occurrences for automatic schedules (capped)."""
+    """Materialize due occurrences for automatic schedules (capped).
+
+    AUDIT-R1: a capacity-blocked occurrence stops that schedule's
+    catch-up (next_due stays pinned at the blocked occurrence) and
+    never raises out of the batch — earlier materializations in the
+    same batch are committed by the caller as usual."""
     today = date.today()
     items = Schedule.query.filter_by(user_id=user_id, active=True, mode='automatic').all()
     processed = 0
@@ -77,6 +112,8 @@ def _process_automatic(user_id):
             try:
                 if not _materialize(item, item.next_due, 'record'):
                     break
+            except PocketCapacityError:
+                break
             except (OverflowError, ValueError):
                 break
             count += 1
@@ -194,9 +231,13 @@ def process_occurrence(schedule_id):
     except (ValueError, OverflowError):
         return jsonify(error='The schedule has reached its supported date limit'), 400
 
-    if not _materialize(item, due, data['action']):
+    try:
+        if not _materialize(item, due, data['action']):
+            db.session.rollback()
+            return jsonify(error='Schedule changed. Refresh and try again.'), 409
+    except PocketCapacityError as error:
         db.session.rollback()
-        return jsonify(error='Schedule changed. Refresh and try again.'), 409
+        return jsonify(error=str(error)), 409
     try:
         db.session.commit()
     except IntegrityError:

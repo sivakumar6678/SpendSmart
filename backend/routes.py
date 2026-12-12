@@ -8,7 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from uuid import uuid4
 from secrets import token_urlsafe
 from recovery import send_recovery_code
-from accounts import owned_account_id
+from accounts import (INTEREST_LABEL, LOAN_METHOD, Loan, LoanRepayment,
+                      PocketCapacityError, assert_pocket_capacity,
+                      owned_account_id)
 from entry_changes import record_change, snapshot
 from allocations import approved_allocation_for
 from decimal import Decimal
@@ -65,18 +67,18 @@ def month_bounds(column, month, year):
     return column >= start, column < end
 
 
-def apply_pagination(query):
+def apply_pagination(query, default_limit=200):
+    """AUDIT-R3: legacy lists are bounded by default (200) instead of
+    unbounded; ?limit=1..500&offset= overrides explicitly."""
     limit = request.args.get('limit')
     offset = request.args.get('offset')
-    if limit is None and offset is None:
-        return query
     try:
-        page_size = int(limit) if limit is not None else 100
+        page_size = int(limit) if limit is not None else default_limit
         start = int(offset) if offset is not None else 0
-        if not 1 <= page_size <= 100 or not 0 <= start <= 10_000_000:
+        if not 1 <= page_size <= 500 or not 0 <= start <= 10_000_000:
             raise ValueError
     except ValueError as error:
-        raise ValueError("Use a limit between 1 and 100 and a valid offset") from error
+        raise ValueError("Use a limit between 1 and 500 and a valid offset") from error
     return query.limit(page_size).offset(start)
 
 
@@ -95,6 +97,109 @@ def expense_amount():
                 else_=Transaction.amount)
 
 
+# ---------------------------------------------------------------------------
+# AUDIT-R1 (user decision 2026-12-12): loan interest reporting.
+#
+# Interest is DERIVED from loan_repayments — no ledger rows are written:
+#   borrowed repayment interest -> expense, category 'Interest'
+#   lent repayment interest     -> income,  source  'Interest'
+#   payment method              -> 'Loan' for both
+# Principal never becomes income or expense. Every income/expense
+# aggregate (user-data, overview, budgets, analytics, history, the
+# frontend CSV built from overview) folds these two derived sums in
+# exactly once, so category/source/payment-method breakdowns always
+# reconcile with their totals. Interest is attributed to the repayment
+# date (cash basis).
+# ---------------------------------------------------------------------------
+
+def _interest_join(user_id):
+    return LoanRepayment.__table__.join(
+        Loan.__table__, Loan.id == LoanRepayment.loan_id)
+
+
+def loan_interest_expense(user_id, filters=()):
+    """Paid (borrowed-direction) interest for the user's loans, as an
+    expense-side derived sum. Builds a fresh filtered query per call."""
+    from sqlalchemy import select
+    return (select(db.func.coalesce(db.func.sum(LoanRepayment.interest_amount), ZERO_MONEY))
+            .select_from(_interest_join(user_id))
+            .where(LoanRepayment.user_id == user_id,
+                   Loan.direction == 'borrowed', *filters))
+
+
+def loan_interest_income(user_id, filters=()):
+    """Received (lent-direction) interest for the user's loans, as an
+    income-side derived sum. Builds a fresh filtered query per call."""
+    from sqlalchemy import select
+    return (select(db.func.coalesce(db.func.sum(LoanRepayment.interest_amount), ZERO_MONEY))
+            .select_from(_interest_join(user_id))
+            .where(LoanRepayment.user_id == user_id,
+                   Loan.direction == 'lent', *filters))
+
+
+def loan_interest_in_window(user_id, column, start=None, end=None):
+    """(paid, received) derived interest within [start, end) — either
+    bound may be None for an open side."""
+    return (loan_interest_expense(user_id, date_range_filters(column, start, end)),
+            loan_interest_income(user_id, date_range_filters(column, start, end)))
+
+
+def date_range_filters(column, start, end):
+    filters = []
+    if start is not None:
+        filters.append(column >= start)
+    if end is not None:
+        filters.append(column < end)
+    return tuple(filters)
+
+
+def _scalar_sum(query):
+    return db.session.execute(query).scalar_one()
+
+
+def _idempotency_key_from(data):
+    """Phase 6: optional client key (body field or header) for offline
+    queued creates. Returns a validated key string or None."""
+    raw = data.get('idempotencyKey') if isinstance(data, dict) else None
+    if not raw:
+        raw = request.headers.get('Idempotency-Key')
+    if raw is None or raw == '':
+        return None
+    if not isinstance(raw, str) or not 1 <= len(raw.strip()) <= 80:
+        raise ValueError('Invalid idempotency key')
+    return raw.strip()
+
+
+def _idempotent_replay(user_id, key, kind):
+    """Returns (entry_id, kind) when this key already completed, else
+    None. Caller holds the user-row lock."""
+    from models import IdempotencyKey
+    row = IdempotencyKey.query.filter_by(user_id=user_id, key=key).first()
+    if row is None:
+        return None
+    if row.entry_kind != kind:
+        raise ValueError('Idempotency key was used for a different entry type')
+    return row.entry_id
+
+
+def _record_idempotency(user_id, key, endpoint, kind, entry_id):
+    if not key:
+        return
+    from models import IdempotencyKey
+    db.session.add(IdempotencyKey(user_id=user_id, key=key, endpoint=endpoint,
+                                  entry_kind=kind, entry_id=entry_id))
+    db.session.flush()
+
+
+def add_derived_interest(amount, paid, received, kind, label=None):
+    """Fold derived interest into a breakdown amount."""
+    if kind == 'expense':
+        add = paid if label in (None, INTEREST_LABEL, LOAN_METHOD) else ZERO_MONEY
+    else:
+        add = received if label in (None, INTEREST_LABEL, LOAN_METHOD) else ZERO_MONEY
+    return (amount or ZERO_MONEY) + add
+
+
 # Login end point
 @api_bp.route('/login', methods=['POST'])
 def login():
@@ -109,6 +214,13 @@ def login():
 
     if user and user.check_password(password):
         access_token = create_access_token(identity=str(user.id), additional_claims={'password_version': password_version(user)})
+        # Phase 6: record this login session for list/revoke support.
+        try:
+            from ecosystem import record_login_session
+            record_login_session(user.id, access_token)
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
         response = jsonify(message="Login successful")
         set_access_cookies(response, access_token)
         return response, 200
@@ -222,6 +334,10 @@ def reset_password():
     try:
         user.set_password(new_password)
         PasswordResetToken.query.filter_by(user_id=user.id).delete()
+        # Phase 6: password change invalidates every recorded session
+        # (the password_version claim already kills the tokens).
+        from ecosystem import revoke_all_sessions
+        revoke_all_sessions(user.id)
         db.session.commit()
     except Exception:
         db.session.rollback()
@@ -247,25 +363,32 @@ def get_user_data():
     current_month = datetime.now().month
     current_year = datetime.now().year
 
-    # Calculate all-time income and expenses for accurate balance
-    total_income = db.session.query(db.func.sum(Income.amount)).filter(
+    # Calculate all-time income and expenses for accurate balance.
+    # AUDIT-R1: loan interest is derived in exactly once each way;
+    # principal (receipts and repayments) never enters income/expense.
+    paid_all, received_all = loan_interest_in_window(user.id, LoanRepayment.date)
+    total_income = (db.session.query(db.func.sum(Income.amount)).filter(
         Income.user_id == user.id
-    ).scalar() or ZERO_MONEY
+    ).scalar() or ZERO_MONEY) + _scalar_sum(received_all)
 
-    total_expenses = db.session.query(db.func.sum(expense_amount())).filter(
+    total_expenses = (db.session.query(db.func.sum(expense_amount())).filter(
         Transaction.user_id == user.id
-    ).scalar() or ZERO_MONEY
+    ).scalar() or ZERO_MONEY) + _scalar_sum(paid_all)
 
     # Also calculate monthly for reference
-    total_monthly_income = db.session.query(db.func.sum(Income.amount)).filter(
+    month_start = date(current_year, current_month, 1)
+    month_end = date(current_year + (current_month == 12), current_month % 12 + 1, 1)
+    paid_month, received_month = loan_interest_in_window(
+        user.id, LoanRepayment.date, month_start, month_end)
+    total_monthly_income = (db.session.query(db.func.sum(Income.amount)).filter(
         Income.user_id == user.id,
         *month_bounds(Income.date, current_month, current_year)
-    ).scalar() or ZERO_MONEY
+    ).scalar() or ZERO_MONEY) + _scalar_sum(received_month)
 
-    total_monthly_expenses = db.session.query(db.func.sum(expense_amount())).filter(
+    total_monthly_expenses = (db.session.query(db.func.sum(expense_amount())).filter(
         Transaction.user_id == user.id,
         *month_bounds(Transaction.date, current_month, current_year)
-    ).scalar() or ZERO_MONEY
+    ).scalar() or ZERO_MONEY) + _scalar_sum(paid_month)
 
     # Get the recent transactions (last 5)
     recent_transactions = [
@@ -374,11 +497,12 @@ def add_income():
     try:
         amount = positive_amount(data['amount'])
         date_received = datetime.strptime(data['date'], '%Y-%m-%d').date()
+        account_id = owned_account_id(user_id, data.get('accountId'))
 
         # Create a new income entry and associate it with the user_id
         # Checkpoint 2.2: trim-normalize labels so aggregates don't fragment.
         income_entry = Income(
-            account_id=owned_account_id(user_id, data.get('accountId')),
+            account_id=account_id,
             user_id=user_id,  # Use the user_id from the JWT token
             source=data['source'].strip(),
             amount=amount,
@@ -388,12 +512,35 @@ def add_income():
             other_source=data.get('otherSource', '')
         )
 
-        # Add the income entry to the database and commit the transaction
+        # Add the income entry to the database and commit the transaction.
+        # AUDIT-R1: standard lock order (user row first) so balance
+        # mutations serialize with pocket/allocation writers; creation
+        # only raises balances, so no capacity check is needed.
+        User.query.filter_by(id=user_id).with_for_update().first()
+        # Phase 6: offline replay — same key returns the original entry.
+        idem_key = _idempotency_key_from(data)
+        if idem_key:
+            replay_id = _idempotent_replay(user_id, idem_key, 'income')
+            if replay_id is not None:
+                db.session.rollback()
+                return jsonify({'message': 'Income added successfully!',
+                                'data': {'id': replay_id}, 'idempotentReplay': True}), 200
+        # Phase 2.2: resolve subcategory + tags under the lock.
+        from taxonomy import parse_tag_names, resolve_subcategory, sync_entry_tags
+        from models import IncomeTag
+        sub_id, _sub_name = resolve_subcategory(
+            user_id, 'income', income_entry.source,
+            data.get('subcategoryId'), data.get('subcategory'))
+        income_entry.subcategory_id = sub_id
+        tag_names = parse_tag_names(data.get('tags'))
         db.session.add(income_entry)
         db.session.flush()
+        sync_entry_tags(user_id, Income, IncomeTag, income_entry.id, tag_names)
         record_change(user_id, 'income', income_entry.id, 'create', None,
                       snapshot(income_entry, 'income'))
+        _record_idempotency(user_id, idem_key, 'add_income', 'income', income_entry.id)
         db.session.commit()
+        data = {**data, 'id': income_entry.id}
 
         # Return success response with the added income data
         return jsonify({'message': 'Income added successfully!', 'data': data}), 200
@@ -413,28 +560,41 @@ def get_user_income():
     user_id = get_jwt_identity()  # Retrieve the user ID from the JWT token
 
     try:
-        # Calculate total monthly income
+        # Calculate total monthly income (AUDIT-R1: derived loan interest
+        # received counts once as income; principal never does)
         today = datetime.today()
         first_day_of_month = today.replace(day=1)
-        
-        total_income = db.session.query(db.func.sum(Income.amount)).filter(
+
+        _, received_month = loan_interest_in_window(
+            user_id, LoanRepayment.date, first_day_of_month.date(), None)
+        total_income = (db.session.query(db.func.sum(Income.amount)).filter(
             Income.user_id == user_id,
             Income.date >= first_day_of_month
-        ).scalar() or ZERO_MONEY  # Default to 0.0 if no income for the month
+        ).scalar() or ZERO_MONEY) + _scalar_sum(received_month)
 
         # Calculate all-time total income
-        all_time_income = db.session.query(db.func.sum(Income.amount)).filter(
+        _, received_all = loan_interest_in_window(user_id, LoanRepayment.date)
+        all_time_income = (db.session.query(db.func.sum(Income.amount)).filter(
             Income.user_id == user_id
-        ).scalar() or ZERO_MONEY
+        ).scalar() or ZERO_MONEY) + _scalar_sum(received_all)
 
-        # Get all income entries
-        recent_income = Income.query.filter(Income.user_id == user_id).order_by(Income.date.desc()).all()
+        # Get income entries (AUDIT-R3: bounded by default via
+        # apply_pagination; ?limit=&offset= override).
+        try:
+            income_query = Income.query.filter(Income.user_id == user_id).order_by(Income.date.desc())
+            recent_income = apply_pagination(income_query).all()
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
 
-        # Prepare the response data
+        # Prepare the response data (Phase 2.2: subcategory + tags).
+        from taxonomy import tags_map
+        income_tag_map = tags_map(user_id, Income, [i.id for i in recent_income])
         recent_income_data = [{
             'id': income.id,
             'accountId': income.account_id,
             'source': income.source,
+            'subcategoryId': income.subcategory_id,
+            'tags': income_tag_map.get(income.id, []),
             'amount': income.amount,
             'date': income.date.strftime('%Y-%m-%d'),
             'paymentMethod': income.payment_method,
@@ -481,16 +641,42 @@ def add_expense():
             other_source=data.get('otherSource', '')
         )
 
-        # Add the expense entry to the database and commit the transaction
+        # Add the expense entry to the database and commit the transaction.
+        # AUDIT-R1: serialize on the user row, then prove pocket capacity
+        # against the projected balance at the expense date.
+        User.query.filter_by(id=user_id).with_for_update().first()
+        # Phase 6: offline replay — same key returns the original entry.
+        idem_key = _idempotency_key_from(data)
+        if idem_key:
+            replay_id = _idempotent_replay(user_id, idem_key, 'expense')
+            if replay_id is not None:
+                db.session.rollback()
+                return jsonify({'message': 'Expense added successfully!',
+                                'data': {'id': replay_id}, 'idempotentReplay': True}), 200
+        # Phase 2.2: resolve subcategory + tags under the lock.
+        from taxonomy import parse_tag_names, resolve_subcategory, sync_entry_tags
+        from models import TransactionTag
+        sub_id, _sub_name = resolve_subcategory(
+            user_id, 'expense', expense_entry.category,
+            data.get('subcategoryId'), data.get('subcategory'))
+        expense_entry.subcategory_id = sub_id
+        tag_names = parse_tag_names(data.get('tags'))
         db.session.add(expense_entry)
         db.session.flush()
+        sync_entry_tags(user_id, Transaction, TransactionTag, expense_entry.id, tag_names)
         record_change(user_id, 'expense', expense_entry.id, 'create', None,
                       snapshot(expense_entry, 'expense'))
+        _record_idempotency(user_id, idem_key, 'add_expense', 'expense', expense_entry.id)
+        assert_pocket_capacity(user_id, expense_entry.account_id, date_spent)
         db.session.commit()
+        data = {**data, 'id': expense_entry.id}
 
         # Return success response with the added expense data
         return jsonify({'message': 'Expense added successfully!', 'data': data}), 200
 
+    except PocketCapacityError as error:
+        db.session.rollback()
+        return jsonify({'error': str(error)}), 409
     except (ValueError, TypeError):
         db.session.rollback()
         return jsonify({'error': 'Enter a positive amount and a valid date'}), 400
@@ -506,30 +692,41 @@ def get_user_expenses():
     user_id = get_jwt_identity()  # Retrieve the user ID from the JWT token
 
     try:
-        # Calculate total monthly expenses
+        # Calculate total monthly expenses (AUDIT-R1: derived loan
+        # interest paid counts once as an expense; principal never does)
         today = datetime.today()
         first_day_of_month = today.replace(day=1)
-        
-        total_expenses = db.session.query(db.func.sum(expense_amount())).filter(
+
+        paid_month, _ = loan_interest_in_window(
+            user_id, LoanRepayment.date, first_day_of_month.date(), None)
+        total_expenses = (db.session.query(db.func.sum(expense_amount())).filter(
             Transaction.user_id == user_id,
             Transaction.date >= first_day_of_month
-        ).scalar() or ZERO_MONEY  # Default to 0.0 if no expenses for the month
+        ).scalar() or ZERO_MONEY) + _scalar_sum(paid_month)
 
         # Calculate all-time total expenses
-        all_time_expenses = db.session.query(db.func.sum(expense_amount())).filter(
+        paid_all, _ = loan_interest_in_window(user_id, LoanRepayment.date)
+        all_time_expenses = (db.session.query(db.func.sum(expense_amount())).filter(
             Transaction.user_id == user_id
-        ).scalar() or ZERO_MONEY
+        ).scalar() or ZERO_MONEY) + _scalar_sum(paid_all)
 
-        # Get all expense entries
-        recent_expenses = Transaction.query.filter(
-            Transaction.user_id == user_id
-        ).order_by(Transaction.date.desc()).all()
+        # Get expense entries (AUDIT-R3: bounded by default).
+        try:
+            expense_query = Transaction.query.filter(
+                Transaction.user_id == user_id).order_by(Transaction.date.desc())
+            recent_expenses = apply_pagination(expense_query).all()
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
 
-        # Prepare the response data
+        # Prepare the response data (Phase 2.2: subcategory + tags).
+        from taxonomy import tags_map
+        expense_tag_map = tags_map(user_id, Transaction, [e.id for e in recent_expenses])
         recent_expense_data = [{
             'id': expense.id,
             'accountId': expense.account_id,
             'category': expense.category,
+            'subcategoryId': expense.subcategory_id,
+            'tags': expense_tag_map.get(expense.id, []),
             'amount': expense.amount,
             'refundOf': expense.refund_of, 'cardId': expense.card_id,
             'paymentMethod': expense.payment_method,
@@ -585,11 +782,145 @@ def create_notification(user_id, message, notification_type='info', dedupe_key=N
     return True
 
 
+BUDGET_KINDS = ('monthly', 'weekly', 'daily', 'custom', 'salary', 'event')
+
+
+def _budget_window(budget):
+    """(start_inclusive, end_exclusive) for a budget row. Monthly rows
+    created before Phase 3 may lack period columns — derive from
+    month/year then (defensive; the migration backfills)."""
+    if budget.period_start is not None and budget.period_end is not None:
+        return budget.period_start, budget.period_end
+    start = date(budget.year, budget.month, 1)
+    end = date(budget.year + (budget.month == 12), budget.month % 12 + 1, 1)
+    return start, end
+
+
+def _resolve_budget_window(data, existing=None):
+    """Resolve (kind, start, end, month, year, salary_day, event_label)
+    from a create/update payload. Monthly derives from month/year as
+    before (backward compatible); other kinds take explicit dates."""
+    kind = data.get('periodKind', existing.period_kind if existing else 'monthly')
+    if kind not in BUDGET_KINDS:
+        raise ValueError('Choose a valid budget period type')
+    if kind == 'monthly':
+        month = data.get('month', existing.month if existing else datetime.now().month)
+        year = data.get('year', existing.year if existing else datetime.now().year)
+        valid_budget_period(month, year)
+        start = date(year, month, 1)
+        end = date(year + (month == 12), month % 12 + 1, 1)
+        return kind, start, end, month, year, None, None
+    # Non-monthly: explicit window (week anchor / salary day derived).
+    salary_day = data.get('salaryDay', existing.salary_day if existing else None)
+    if kind == 'salary':
+        if salary_day is None:
+            salary_day = data.get('salary_day', 1)
+        if type(salary_day) is not int or not 1 <= salary_day <= 28:
+            raise ValueError('Salary day must be between 1 and 28')
+    raw = data.get('periodStart') or data.get('startDate') or (
+        existing.period_start.isoformat() if existing and existing.period_start else None)
+    raw_end = data.get('periodEnd') or data.get('endDate') or (
+        existing.period_end.isoformat() if existing and existing.period_end else None)
+    if kind == 'weekly':
+        anchor = datetime.strptime(raw, '%Y-%m-%d').date() if raw else datetime.now().date()
+        start = anchor - timedelta(days=anchor.weekday())  # Monday
+        end = start + timedelta(days=7)
+    elif kind == 'daily':
+        start = datetime.strptime(raw, '%Y-%m-%d').date() if raw else datetime.now().date()
+        end = start + timedelta(days=1)
+    elif kind == 'salary':
+        anchor = datetime.strptime(raw, '%Y-%m-%d').date() if raw else datetime.now().date()
+        start = date(anchor.year, anchor.month, salary_day)
+        if anchor < start:
+            # Cycle containing anchor starts the previous month.
+            if anchor.month == 1:
+                start = date(anchor.year - 1, 12, salary_day)
+            else:
+                start = date(anchor.year, anchor.month - 1, salary_day)
+        end = date(start.year + (start.month == 12), start.month % 12 + 1, salary_day)
+    else:  # custom | event
+        if not raw or not raw_end:
+            raise ValueError('Custom and event budgets need start and end dates')
+        start = datetime.strptime(raw, '%Y-%m-%d').date()
+        end_inclusive = datetime.strptime(raw_end, '%Y-%m-%d').date()
+        if end_inclusive < start:
+            raise ValueError('End date must not be before start date')
+        if (end_inclusive - start).days > 366 * 5:
+            raise ValueError('Budget period is too long (maximum 5 years)')
+        end = end_inclusive + timedelta(days=1)
+    event_label = data.get('eventLabel', existing.event_label if existing else None)
+    if kind == 'event' and (not isinstance(event_label, str) or not event_label.strip()):
+        raise ValueError('Enter an event name')
+    if isinstance(event_label, str):
+        event_label = event_label.strip() or None
+    return kind, start, end, start.month, start.year, salary_day, event_label
+
+
+def _next_budget_window(budget):
+    """Next same-scope window for rollover, or None when rollover is
+    not defined (custom/event)."""
+    start, end = _budget_window(budget)
+    if budget.period_kind == 'monthly':
+        nxt = date(budget.year + (budget.month == 12), budget.month % 12 + 1, 1)
+        return nxt, date(end.year + (end.month == 12), end.month % 12 + 1, 1), nxt.month, nxt.year
+    if budget.period_kind == 'weekly':
+        return end, end + timedelta(days=7), end.month, end.year
+    if budget.period_kind == 'daily':
+        return end, end + timedelta(days=1), end.month, end.year
+    if budget.period_kind == 'salary':
+        nxt = date(end.year, end.month, budget.salary_day or 1)
+        return end, date(nxt.year + (nxt.month == 12), nxt.month % 12 + 1, budget.salary_day or 1), nxt.month, nxt.year
+    return None
+
+
+def _budget_scope_key(user_id, category, subcategory_id, account_id, kind, start):
+    """Existing-budget lookup for the (scope, window) identity."""
+    return Budget.query.filter(
+        Budget.user_id == user_id, Budget.period_kind == kind,
+        Budget.period_start == start,
+        db.func.lower(db.func.trim(db.func.coalesce(Budget.category, ''))) == (category or '').strip().lower(),
+        Budget.subcategory_id.is_(None) if subcategory_id is None else Budget.subcategory_id == subcategory_id,
+        Budget.account_id.is_(None) if account_id is None else Budget.account_id == account_id,
+    )
+
+
+def _budget_subcategory(user_id, data, category, existing=None):
+    """Phase 3 remainder: validate a subcategory scope (must belong to
+    the budget's parent category). Absent key keeps existing on update."""
+    if 'subcategoryId' not in data and 'subcategory' not in data:
+        return existing.subcategory_id if existing else None
+    if data.get('subcategoryId') in (None, ''):
+        if data.get('subcategory') in (None, ''):
+            return None
+    from taxonomy import resolve_subcategory
+    sub_id, _name = resolve_subcategory(
+        user_id, 'expense', category,
+        data.get('subcategoryId'), data.get('subcategory'))
+    return sub_id
+
+
+def _budget_account(user_id, data, existing=None):
+    if 'accountId' not in data:
+        return existing.account_id if existing else None
+    return owned_account_id(user_id, data.get('accountId'))
+
+
 def _budget_view(budget):
+    from taxonomy import subcategory_view as _sub_view
     carried = budget.carried_from_previous or ZERO_MONEY
+    start, end = _budget_window(budget)
+    sub = _sub_view(budget.user_id, budget.subcategory_id) if budget.subcategory_id else None
     return {
         'id': budget.id,
         'category': budget.category or '',
+        'subcategoryId': budget.subcategory_id,
+        'subcategory': sub['name'] if sub else None,
+        'accountId': budget.account_id,
+        'periodKind': budget.period_kind,
+        'periodStart': start.isoformat(),
+        'periodEnd': end.isoformat(),
+        'eventLabel': budget.event_label,
+        'salaryDay': budget.salary_day,
         'amount': budget.amount,
         # Checkpoint 3.2: effective limit includes carried-forward money.
         'carriedFromPrevious': carried,
@@ -603,7 +934,10 @@ def _budget_view(budget):
 @jwt_required()
 def get_budgets():
     user_id = get_jwt_identity()
-    budgets = Budget.query.filter_by(user_id=user_id).all()
+    try:
+        budgets = apply_pagination(Budget.query.filter_by(user_id=user_id)).all()
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     return jsonify({
         'budgets': [_budget_view(b) for b in budgets]
     }), 200
@@ -622,24 +956,25 @@ def add_budget():
 
     try:
         User.query.filter_by(id=user_id).with_for_update().first()
-        category = data.get('category', '').strip()
-        month = data.get('month', datetime.now().month)
-        year = data.get('year', datetime.now().year)
-        valid_budget_period(month, year)
-        existing = Budget.query.filter(Budget.user_id == user_id, Budget.month == month,
-                                       Budget.year == year,
-                                       db.func.lower(db.func.trim(db.func.coalesce(Budget.category, ''))) == category.lower()).with_for_update().first()
+        category = (data.get('category') or '').strip()
+        kind, start, end, month, year, salary_day, event_label = _resolve_budget_window(data)
+        subcategory_id = _budget_subcategory(user_id, data, category)
+        account_id = _budget_account(user_id, data)
+        existing = _budget_scope_key(user_id, category, subcategory_id, account_id,
+                                     kind, start).with_for_update().first()
         if existing:
             db.session.rollback()
-            return jsonify(error='A budget already exists for this category and month. Edit it instead.'), 409
+            return jsonify(error='A budget already exists for this category and period. Edit it instead.'), 409
         budget = Budget(
             user_id=user_id,
             category=category,
+            subcategory_id=subcategory_id,
+            account_id=account_id,
+            period_kind=kind, period_start=start, period_end=end,
+            event_label=event_label, salary_day=salary_day,
             amount=positive_amount(data['amount']),
-            month=data.get('month', datetime.now().month),
-            year=data.get('year', datetime.now().year)
+            month=month, year=year,
         )
-        valid_budget_period(budget.month, budget.year)
         db.session.add(budget)
 
         create_notification(user_id, f"Budget created: ₹{budget.amount} for {budget.category or 'Total'}", 'budget_created')
@@ -674,21 +1009,28 @@ def update_budget(budget_id):
         return jsonify(error="Expected a JSON object"), 400
     try:
         User.query.filter_by(id=user_id).with_for_update().first()
+        budget = Budget.query.filter_by(id=budget_id, user_id=user_id).with_for_update().first()
+        if not budget:
+            db.session.rollback()
+            return jsonify({'error': 'Budget not found'}), 404
         category = data.get('category', budget.category or '').strip()
-        month = data.get('month', budget.month)
-        year = data.get('year', budget.year)
-        valid_budget_period(month, year)
-        existing = Budget.query.filter(Budget.user_id == user_id, Budget.month == month,
-                                       Budget.year == year,
-                                       db.func.lower(db.func.trim(db.func.coalesce(Budget.category, ''))) == category.lower()).filter(Budget.id != budget.id).with_for_update().first()
+        kind, start, end, month, year, salary_day, event_label = _resolve_budget_window(
+            data, existing=budget)
+        subcategory_id = _budget_subcategory(user_id, data, category, existing=budget)
+        account_id = _budget_account(user_id, data, existing=budget)
+        existing = _budget_scope_key(user_id, category, subcategory_id, account_id,
+                                     kind, start).filter(Budget.id != budget.id).with_for_update().first()
         if existing:
             db.session.rollback()
-            return jsonify(error='A budget already exists for this category and month. Edit it instead.'), 409
+            return jsonify(error='A budget already exists for this category and period. Edit it instead.'), 409
         budget.category = category
+        budget.subcategory_id = subcategory_id
+        budget.account_id = account_id
+        budget.period_kind = kind
+        budget.period_start, budget.period_end = start, end
+        budget.event_label, budget.salary_day = event_label, salary_day
         budget.amount = positive_amount(data.get('amount', budget.amount))
-        budget.month = data.get('month', budget.month)
-        budget.year = data.get('year', budget.year)
-        valid_budget_period(budget.month, budget.year)
+        budget.month, budget.year = month, year
         db.session.commit()
 
         return jsonify(_budget_view(budget)), 200
@@ -730,7 +1072,7 @@ def rollover_budget(budget_id):
             return jsonify(error='Budget not found'), 404
 
         effective = budget.amount + (budget.carried_from_previous or ZERO_MONEY)
-        spent = _get_budget_spent(user_id, budget, budget.month, budget.year)
+        spent = _get_budget_spent(user_id, budget)
         remaining = effective - spent
         if remaining <= 0:
             db.session.rollback()
@@ -745,17 +1087,26 @@ def rollover_budget(budget_id):
                 db.session.rollback()
                 return jsonify(error='Carry amount exceeds the unused budget.'), 400
 
-        next_month = budget.month + 1 if budget.month < 12 else 1
-        next_year = budget.year if budget.month < 12 else budget.year + 1
-        valid_budget_period(next_month, next_year)
+        # Phase 3 remainder (user decision 2026-12-12): carry into the
+        # NEXT window of the same kind/scope; custom/event have no next
+        # window (400). Monthly behavior is unchanged.
+        nxt = _next_budget_window(budget)
+        if nxt is None:
+            db.session.rollback()
+            return jsonify(error='Rollover is not supported for custom or event budgets.'), 400
+        next_start, next_end, next_month, next_year = nxt
 
-        category_key = (budget.category or '').strip().lower()
-        target = Budget.query.filter(
-            Budget.user_id == user_id, Budget.month == next_month, Budget.year == next_year,
-            db.func.lower(db.func.trim(db.func.coalesce(Budget.category, ''))) == category_key
-        ).with_for_update().first()
+        target = _budget_scope_key(
+            user_id, budget.category or '', budget.subcategory_id,
+            budget.account_id, budget.period_kind, next_start).with_for_update().first()
         if target is None:
             target = Budget(user_id=user_id, category=budget.category or '',
+                            subcategory_id=budget.subcategory_id,
+                            account_id=budget.account_id,
+                            period_kind=budget.period_kind,
+                            period_start=next_start, period_end=next_end,
+                            event_label=budget.event_label,
+                            salary_day=budget.salary_day,
                             amount=ZERO_MONEY, carried_from_previous=carry,
                             month=next_month, year=next_year)
             db.session.add(target)
@@ -826,17 +1177,12 @@ def budget_analysis():
         user_id=user_id, month=current_month, year=current_year
     ).all()
 
+    # AUDIT-R1 interest folding now happens inside _get_budget_spent.
     analysis = []
     for budget in budgets:
-        # Calculate spending for this category
-        query = db.session.query(db.func.sum(expense_amount())).filter(
-            Transaction.user_id == user_id,
-            *month_bounds(Transaction.date, current_month, current_year)
-        )
-        if budget.category:
-            query = query.filter(Transaction.category == budget.category)
-
-        spent = query.scalar() or ZERO_MONEY
+        # Phase 3 remainder: spent honors the budget's own window/scope
+        # (monthly rows are unchanged in effect).
+        spent = _get_budget_spent(user_id, budget)
         # Checkpoint 3.2: effective limit = own envelope + carried-forward.
         carried = budget.carried_from_previous or ZERO_MONEY
         effective = budget.amount + carried
@@ -845,6 +1191,9 @@ def budget_analysis():
 
         analysis.append({
             'category': budget.category or 'Total',
+            'subcategoryId': budget.subcategory_id,
+            'accountId': budget.account_id,
+            'periodKind': budget.period_kind,
             'budgeted': budget.amount,
             'carriedFromPrevious': carried,
             'effectiveLimit': effective,
@@ -906,6 +1255,7 @@ def _goal_view(goal):
         'completed': goal.completed,
         'priority': goal.priority,
         'pocket_id': goal.pocket_id,
+        'account_id': goal.account_id,
         'kind': goal.kind,
         'remaining_amount': remaining,
         'months_remaining': max(months, 0),
@@ -932,6 +1282,29 @@ def _parse_goal_pocket(user_id, data, default=None):
     return pocket.id
 
 
+def _parse_goal_account(user_id, data, default=None):
+    """Phase 3 remainder: optional direct account link."""
+    raw = data.get('accountId', default)
+    if raw in (None, ''):
+        return None
+    return owned_account_id(user_id, raw)
+
+
+def _resolve_goal_links(user_id, data, existing=None):
+    """Mutual exclusion: pocket implies its account; an explicit
+    account link and pocket link cannot both be set."""
+    pocket_id = _parse_goal_pocket(
+        user_id, data, existing.pocket_id if existing else None)
+    account_id = _parse_goal_account(
+        user_id, data, existing.account_id if existing else None)
+    if pocket_id and account_id:
+        raise ValueError('Link either a pocket or an account, not both')
+    if pocket_id:
+        pocket = SavingsPocket.query.filter_by(id=pocket_id, user_id=user_id).first()
+        account_id = pocket.account_id if pocket else None
+    return pocket_id, account_id
+
+
 def _parse_goal_kind(data, default='goal'):
     raw = data.get('kind', default)
     if raw not in ('goal', 'emergency_fund'):
@@ -944,9 +1317,14 @@ def _parse_goal_kind(data, default='goal'):
 def get_saving_goals():
     user_id = get_jwt_identity()
     # Checkpoint 3.3: highest priority first, then nearest deadline.
-    goals = SavingGoal.query.filter_by(user_id=user_id).order_by(
-        SavingGoal.priority.asc(), SavingGoal.target_date.asc(),
-        SavingGoal.created_at.desc()).all()
+    # AUDIT-R3: bounded by default.
+    try:
+        goals_query = SavingGoal.query.filter_by(user_id=user_id).order_by(
+            SavingGoal.priority.asc(), SavingGoal.target_date.asc(),
+            SavingGoal.created_at.desc())
+        goals = apply_pagination(goals_query).all()
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     return jsonify({'saving_goals': [_goal_view(g) for g in goals]}), 200
 
 
@@ -962,6 +1340,7 @@ def add_saving_goal():
         return jsonify({'error': 'Title, target amount, and target date are required'}), 400
 
     try:
+        pocket_id, account_id = _resolve_goal_links(user_id, data)
         goal = SavingGoal(
             user_id=user_id,
             title=data['title'].strip() if isinstance(data['title'], str) else data['title'],
@@ -969,7 +1348,8 @@ def add_saving_goal():
             current_amount=nonnegative_amount(data.get('current_amount', 0)),
             target_date=datetime.strptime(data['target_date'], '%Y-%m-%d').date(),
             priority=_parse_goal_priority(data, 3),
-            pocket_id=_parse_goal_pocket(user_id, data),
+            pocket_id=pocket_id,
+            account_id=account_id,
             kind=_parse_goal_kind(data),
             completed=False
         )
@@ -1013,8 +1393,9 @@ def update_saving_goal(goal_id):
             goal.target_date = datetime.strptime(data['target_date'], '%Y-%m-%d').date()
         if 'priority' in data:
             goal.priority = _parse_goal_priority(data, goal.priority)
-        if 'pocketId' in data:
-            goal.pocket_id = _parse_goal_pocket(user_id, data, goal.pocket_id)
+        if 'pocketId' in data or 'accountId' in data:
+            pocket_id, account_id = _resolve_goal_links(user_id, data, existing=goal)
+            goal.pocket_id, goal.account_id = pocket_id, account_id
         if 'kind' in data:
             goal.kind = _parse_goal_kind(data, goal.kind)
 
@@ -1239,13 +1620,9 @@ def _check_and_award_achievements(user_id):
         if budgets:
             all_under = True
             for budget in budgets:
-                query = db.session.query(db.func.sum(expense_amount())).filter(
-                    Transaction.user_id == user_id,
-                    *month_bounds(Transaction.date, current_month, current_year)
-                )
-                if budget.category:
-                    query = query.filter(Transaction.category == budget.category)
-                spent = query.scalar() or ZERO_MONEY
+                # AUDIT-R1: _get_budget_spent folds derived interest into
+                # Total/'Interest' budgets exactly once.
+                spent = _get_budget_spent(user_id, budget, current_month, current_year)
                 if spent > budget.amount + (budget.carried_from_previous or ZERO_MONEY):
                     all_under = False
                     break
@@ -1260,17 +1637,22 @@ def _check_and_award_achievements(user_id):
             _award_achievement(user_id, 'saving_goal_achieved', 'Goal Achiever',
                                'Completed your first saving goal!')
 
-    # 3. Perfect Month - income > expenses
+    # 3. Perfect Month - income > expenses (AUDIT-R1: derived loan
+    # interest included once each way, principal excluded)
     if 'perfect_month' not in existing_badges:
-        total_income = db.session.query(db.func.sum(Income.amount)).filter(
+        closed_start = date(current_year, current_month, 1)
+        closed_end = date(current_year + (current_month == 12), current_month % 12 + 1, 1)
+        closed_paid, closed_received = loan_interest_in_window(
+            user_id, LoanRepayment.date, closed_start, closed_end)
+        total_income = (db.session.query(db.func.sum(Income.amount)).filter(
             Income.user_id == user_id,
             *month_bounds(Income.date, current_month, current_year)
-        ).scalar() or ZERO_MONEY
+        ).scalar() or ZERO_MONEY) + _scalar_sum(closed_received)
 
-        total_expenses = db.session.query(db.func.sum(expense_amount())).filter(
+        total_expenses = (db.session.query(db.func.sum(expense_amount())).filter(
             Transaction.user_id == user_id,
             *month_bounds(Transaction.date, current_month, current_year)
-        ).scalar() or ZERO_MONEY
+        ).scalar() or ZERO_MONEY) + _scalar_sum(closed_paid)
 
         if total_income > 0 and total_income > total_expenses:
             _award_achievement(user_id, 'perfect_month', 'Perfect Month',
@@ -1329,16 +1711,24 @@ def get_financial_insights():
     current_month = datetime.now().month
     current_year = datetime.now().year
 
-    # Calculate totals
-    total_income = db.session.query(db.func.sum(Income.amount)).filter(
+    # Calculate totals (AUDIT-R1: derived loan interest included once
+    # each way; savings-rate meaning is unchanged).
+    month_start = date(current_year, current_month, 1)
+    month_end = date(current_year + (current_month == 12), current_month % 12 + 1, 1)
+    paid_month, received_month = loan_interest_in_window(
+        user_id, LoanRepayment.date, month_start, month_end)
+    interest_paid = _scalar_sum(paid_month)
+    interest_received = _scalar_sum(received_month)
+
+    total_income = (db.session.query(db.func.sum(Income.amount)).filter(
         Income.user_id == user_id,
         *month_bounds(Income.date, current_month, current_year)
-    ).scalar() or ZERO_MONEY
+    ).scalar() or ZERO_MONEY) + interest_received
 
-    total_expenses = db.session.query(db.func.sum(expense_amount())).filter(
+    total_expenses = (db.session.query(db.func.sum(expense_amount())).filter(
         Transaction.user_id == user_id,
         *month_bounds(Transaction.date, current_month, current_year)
-    ).scalar() or ZERO_MONEY
+    ).scalar() or ZERO_MONEY) + interest_paid
 
     # 1. Savings rate
     if total_income > 0:
@@ -1362,31 +1752,39 @@ def get_financial_insights():
                 'description': f'You\'ve spent ₹{abs(total_income - total_expenses):.2f} more than your income this month. Consider reducing expenses.'
             })
 
-    # 2. Top expense category
-    top_category = db.session.query(
+    # 2. Top expense category (AUDIT-R1: derived interest participates
+    # under the 'Interest' category)
+    category_rows = db.session.query(
         Transaction.category,
         db.func.sum(expense_amount()).label('total')
     ).filter(
         Transaction.user_id == user_id,
         *month_bounds(Transaction.date, current_month, current_year)
-    ).group_by(Transaction.category).order_by(db.desc('total')).first()
+    ).group_by(Transaction.category).all()
+    candidates = [(row.category, row.total or ZERO_MONEY) for row in category_rows]
+    if interest_paid > 0:
+        candidates.append((INTEREST_LABEL, interest_paid))
+    top_category = max(candidates, key=lambda c: c[1], default=None)
 
     if top_category:
-        category_percentage = (top_category.total / total_expenses * 100) if total_expenses > 0 else 0
+        category_percentage = (top_category[1] / total_expenses * 100) if total_expenses > 0 else 0
         insights.append({
             'type': 'information',
-            'title': f'Top Spending: {top_category.category}',
-            'description': f'{top_category.category} is your highest expense category at ₹{top_category.total:.2f} ({category_percentage:.1f}% of total expenses).'
+            'title': f'Top Spending: {top_category[0]}',
+            'description': f'{top_category[0]} is your highest expense category at ₹{top_category[1]:.2f} ({category_percentage:.1f}% of total expenses).'
         })
 
     # 3. Monthly comparison with previous month
     prev_month = current_month - 1 if current_month > 1 else 12
     prev_year = current_year if current_month > 1 else current_year - 1
 
-    prev_expenses = db.session.query(db.func.sum(expense_amount())).filter(
+    prev_start = date(prev_year, prev_month, 1)
+    prev_end = date(prev_year + (prev_month == 12), prev_month % 12 + 1, 1)
+    prev_paid, _ = loan_interest_in_window(user_id, LoanRepayment.date, prev_start, prev_end)
+    prev_expenses = (db.session.query(db.func.sum(expense_amount())).filter(
         Transaction.user_id == user_id,
         *month_bounds(Transaction.date, prev_month, prev_year)
-    ).scalar() or ZERO_MONEY
+    ).scalar() or ZERO_MONEY) + _scalar_sum(prev_paid)
 
     if prev_expenses > 0:
         change = ((total_expenses - prev_expenses) / prev_expenses) * 100
@@ -1424,14 +1822,32 @@ def get_financial_insights():
     return jsonify({'insights': insights}), 200
 
 
-def _get_budget_spent(user_id, budget, month, year):
+def _get_budget_spent(user_id, budget, month=None, year=None):
+    """Spent within the budget's window (Phase 3 remainder scopes).
+
+    Category match is exact on the denormalized string; subcategory
+    budgets additionally require the entry's subcategory; wallet
+    budgets only count entries funded from that account (card charges
+    have no account and never count). Derived paid interest belongs to
+    Total/'Interest' budgets (AUDIT-R1 rule), scoped by window."""
+    start, end = _budget_window(budget)
     query = db.session.query(db.func.sum(expense_amount())).filter(
         Transaction.user_id == user_id,
-        *month_bounds(Transaction.date, month, year)
+        Transaction.date >= start, Transaction.date < end,
     )
     if budget.category:
         query = query.filter(Transaction.category == budget.category)
-    return query.scalar() or ZERO_MONEY
+    if budget.subcategory_id:
+        query = query.filter(Transaction.subcategory_id == budget.subcategory_id)
+    if budget.account_id:
+        query = query.filter(Transaction.account_id == budget.account_id)
+    spent = query.scalar() or ZERO_MONEY
+    if not budget.account_id and (
+            not budget.category
+            or (budget.category or '').strip().lower() == INTEREST_LABEL.lower()):
+        paid, _ = loan_interest_in_window(user_id, LoanRepayment.date, start, end)
+        spent += _scalar_sum(paid)
+    return spent
 
 
 # =============================================
@@ -1453,14 +1869,27 @@ def payment_method_analysis():
         Transaction.user_id == user_id,
         *month_bounds(Transaction.date, current_month, current_year)
     ).group_by(Transaction.payment_method).all()
+    results = [dict(method=r.payment_method, total=r.total or ZERO_MONEY, count=r.count)
+               for r in results]
+    # AUDIT-R1: derived paid interest appears under the 'Loan' method.
+    month_start = date(current_year, current_month, 1)
+    month_end = date(current_year + (current_month == 12), current_month % 12 + 1, 1)
+    paid_month, _ = loan_interest_in_window(user_id, LoanRepayment.date, month_start, month_end)
+    interest_paid = _scalar_sum(paid_month)
+    loan_row = next((r for r in results if r['method'] == LOAN_METHOD), None)
+    if interest_paid > 0:
+        if loan_row is None:
+            loan_row = dict(method=LOAN_METHOD, total=ZERO_MONEY, count=0)
+            results.append(loan_row)
+        loan_row['total'] += interest_paid
 
-    total_spent = sum(r.total for r in results) if results else ZERO_MONEY
+    total_spent = sum(r['total'] for r in results) if results else ZERO_MONEY
 
     analysis = [{
-        'method': r.payment_method,
-        'total': r.total,
-        'count': r.count,
-        'percentage': float(round((r.total / total_spent * 100) if total_spent > 0 else Decimal('0'), 1))
+        'method': r['method'],
+        'total': r['total'],
+        'count': r['count'],
+        'percentage': float(round((r['total'] / total_spent * 100) if total_spent > 0 else Decimal('0'), 1))
     } for r in results]
 
     return jsonify({'payment_method_analysis': analysis}), 200
@@ -1515,6 +1944,8 @@ def update_transaction(transaction_id):
                     return jsonify(error='This charge exceeds the available credit limit.'), 400
 
         _category = data.get('category', transaction.category)
+        old_account = transaction.account_id
+        old_date = transaction.date
         transaction.category = _category.strip() if isinstance(_category, str) else _category
         if 'accountId' in data:
             transaction.account_id = owned_account_id(user_id, data['accountId'])
@@ -1524,9 +1955,26 @@ def update_transaction(transaction_id):
         transaction.payment_method = data.get('paymentMethod', data.get('payment_method', transaction.payment_method))
         transaction.notes = data.get('notes', transaction.notes)
         transaction.other_source = data.get('otherSource', transaction.other_source)
-        db.session.flush()
+        # Phase 2.2: taxonomy only when the client sends it (existing
+        # payloads without these keys keep current subcategory/tags).
+        if 'subcategoryId' in data or 'subcategory' in data:
+            from taxonomy import resolve_subcategory
+            sub_id, _name = resolve_subcategory(
+                user_id, 'expense', transaction.category,
+                data.get('subcategoryId'), data.get('subcategory'))
+            transaction.subcategory_id = sub_id
+        db.session.flush(objects=[transaction])
+        if 'tags' in data:
+            from taxonomy import parse_tag_names, sync_entry_tags
+            from models import TransactionTag
+            sync_entry_tags(user_id, Transaction, TransactionTag, transaction.id,
+                            parse_tag_names(data.get('tags')))
         record_change(user_id, 'expense', transaction.id, 'update', _before_txn,
                       snapshot(transaction, 'expense'))
+        # AUDIT-R1: the new posture at the new date, and the old account
+        # without this expense at the old date, must both fit pockets.
+        assert_pocket_capacity(user_id, transaction.account_id, transaction.date)
+        assert_pocket_capacity(user_id, old_account, old_date)
         db.session.commit()
 
         return jsonify({
@@ -1538,6 +1986,9 @@ def update_transaction(transaction_id):
             'paymentMethod': transaction.payment_method,
             'notes': transaction.notes
         }), 200
+    except PocketCapacityError as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 409
     except (ValueError, TypeError):
         db.session.rollback()
         return jsonify({'error': 'Enter a positive amount and a valid date'}), 400
@@ -1565,11 +2016,21 @@ def delete_transaction(transaction_id):
 
     try:
         _before_delete_txn = snapshot(transaction, 'expense')
+        deleted_account, deleted_date = transaction.account_id, transaction.date
+        is_refund = transaction.refund_of is not None
         db.session.delete(transaction)
         db.session.flush()
         record_change(user_id, 'expense', transaction_id, 'delete', _before_delete_txn, None)
+        # AUDIT-R1: deleting a refund restores spending (lowers balance);
+        # deleting an ordinary expense only raises it. Prove capacity
+        # either way at the entry date.
+        if is_refund:
+            assert_pocket_capacity(user_id, deleted_account, deleted_date)
         db.session.commit()
         return jsonify({'message': 'Transaction deleted successfully'}), 200
+    except PocketCapacityError as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 409
     except Exception:
         db.session.rollback()
         current_app.logger.exception('Database operation failed')
@@ -1610,6 +2071,8 @@ def refund_transaction(transaction_id):
             account_id=original.account_id,
             card_id=original.card_id,
             refund_of=original.id,
+            # Phase 2.2: refunds inherit subcategory (and tags below).
+            subcategory_id=original.subcategory_id,
             category=original.category,
             amount=amount,
             date=refund_date,
@@ -1619,6 +2082,10 @@ def refund_transaction(transaction_id):
         )
         db.session.add(refund)
         db.session.flush()
+        from taxonomy import sync_entry_tags, tags_for
+        from models import TransactionTag
+        sync_entry_tags(user_id, Transaction, TransactionTag, refund.id,
+                        tags_for(user_id, Transaction, original.id))
         record_change(user_id, 'expense', refund.id, 'create', None,
                       snapshot(refund, 'expense'))
         db.session.commit()
@@ -1653,6 +2120,17 @@ def filter_transactions():
         return jsonify({'error': 'Enter valid dates and amounts for the filters'}), 400
     if request.args.get('category'):
         query = query.filter(Transaction.category == request.args['category'])
+    # Phase 2.2: subcategory (by id) and tag (exact name) filters.
+    if request.args.get('subcategory'):
+        try:
+            query = query.filter(Transaction.subcategory_id == int(request.args['subcategory']))
+        except ValueError:
+            return jsonify({'error': 'Enter a valid subcategory id'}), 400
+    if request.args.get('tag'):
+        from models import Tag, TransactionTag
+        query = query.join(TransactionTag, TransactionTag.transaction_id == Transaction.id) \
+            .join(Tag, Tag.id == TransactionTag.tag_id) \
+            .filter(Tag.user_id == user_id, db.func.lower(Tag.name) == request.args['tag'].strip().lower())
     if request.args.get('payment_method'):
         query = query.filter(Transaction.payment_method == request.args['payment_method'])
 
@@ -1661,11 +2139,23 @@ def filter_transactions():
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
+    # Phase 2.2: batch subcategory names + tags for the payload.
+    from taxonomy import tags_map
+    tag_map = tags_map(user_id, Transaction, [t.id for t in transactions])
+    sub_ids = {t.subcategory_id for t in transactions if t.subcategory_id}
+    sub_names = {}
+    if sub_ids:
+        from models import Category
+        sub_names = {c.id: c.name for c in Category.query.filter(
+            Category.id.in_(sub_ids), Category.user_id == user_id).all()}
     return jsonify({
         'transactions': [{
             'id': t.id,
             'accountId': t.account_id,
             'category': t.category,
+            'subcategoryId': t.subcategory_id,
+            'subcategory': sub_names.get(t.subcategory_id),
+            'tags': tag_map.get(t.id, []),
             'amount': t.amount,
             'refundOf': t.refund_of, 'cardId': t.card_id,
             'date': t.date.strftime('%Y-%m-%d'),
@@ -1694,12 +2184,20 @@ def update_income(income_id):
     # Checkpoint 3.1: an income with an approved allocation has its
     # amount/date/account/source locked (plans snapshot against them).
     # Notes and payment method stay editable.
+    # AUDIT-R1: standard lock order first, then re-check under the lock.
+    User.query.filter_by(id=user_id).with_for_update().first()
+    income = Income.query.filter_by(id=income_id, user_id=user_id).first()
+    if income is None:
+        db.session.rollback()
+        return jsonify({'error': 'Income not found'}), 404
     if approved_allocation_for(user_id, income.id):
         locked_fields = ('amount', 'date', 'accountId', 'source')
         if any(field in data for field in locked_fields):
+            db.session.rollback()
             return jsonify(error='This income has an approved allocation; its amount, date, account and source are locked.'), 409
     try:
         _before_income = snapshot(income, 'income')
+        old_account, old_date = income.account_id, income.date
         _source = data.get('source', income.source)
         income.source = _source.strip() if isinstance(_source, str) else _source
         if 'accountId' in data:
@@ -1710,9 +2208,26 @@ def update_income(income_id):
         income.payment_method = data.get('paymentMethod', data.get('payment_method', income.payment_method))
         income.notes = data.get('notes', income.notes)
         income.other_source = data.get('otherSource', income.other_source)
-        db.session.flush()
+        # Phase 2.2: taxonomy only when sent (allocated incomes lock
+        # source above, but subcategory/tags stay editable — they do
+        # not affect the approved allocation's snapshot fields).
+        if 'subcategoryId' in data or 'subcategory' in data:
+            from taxonomy import resolve_subcategory
+            sub_id, _name = resolve_subcategory(
+                user_id, 'income', income.source,
+                data.get('subcategoryId'), data.get('subcategory'))
+            income.subcategory_id = sub_id
+        db.session.flush(objects=[income])
+        if 'tags' in data:
+            from taxonomy import parse_tag_names, sync_entry_tags
+            from models import IncomeTag
+            sync_entry_tags(user_id, Income, IncomeTag, income.id,
+                            parse_tag_names(data.get('tags')))
         record_change(user_id, 'income', income.id, 'update', _before_income,
                       snapshot(income, 'income'))
+        # AUDIT-R1: shrinking/moving income must not strand pockets.
+        assert_pocket_capacity(user_id, income.account_id, income.date)
+        assert_pocket_capacity(user_id, old_account, old_date)
         db.session.commit()
 
         return jsonify({
@@ -1724,6 +2239,9 @@ def update_income(income_id):
             'paymentMethod': income.payment_method,
             'notes': income.notes
         }), 200
+    except PocketCapacityError as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 409
     except (ValueError, TypeError):
         db.session.rollback()
         return jsonify({'error': 'Enter a positive amount and a valid date'}), 400
@@ -1742,18 +2260,31 @@ def delete_income(income_id):
     if not income:
         return jsonify({'error': 'Income not found'}), 404
 
+    # AUDIT-R1: lock first, re-check under the lock.
+    User.query.filter_by(id=user_id).with_for_update().first()
+    income = Income.query.filter_by(id=income_id, user_id=user_id).first()
+    if income is None:
+        db.session.rollback()
+        return jsonify({'error': 'Income not found'}), 404
     # Checkpoint 3.1: approved allocations are permanent records; deleting
     # their income would orphan applied pocket/goal/budget effects.
     if approved_allocation_for(user_id, income.id):
+        db.session.rollback()
         return jsonify(error='This income has an approved allocation and cannot be deleted.'), 409
 
     try:
         _before_delete_income = snapshot(income, 'income')
+        deleted_account, deleted_date = income.account_id, income.date
         db.session.delete(income)
         db.session.flush()
         record_change(user_id, 'income', income_id, 'delete', _before_delete_income, None)
+        # AUDIT-R1: deleting income lowers the balance; pockets must fit.
+        assert_pocket_capacity(user_id, deleted_account, deleted_date)
         db.session.commit()
         return jsonify({'message': 'Income deleted successfully'}), 200
+    except PocketCapacityError as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 409
     except Exception:
         db.session.rollback()
         current_app.logger.exception('Database operation failed')
@@ -1780,6 +2311,17 @@ def filter_incomes():
         return jsonify({'error': 'Enter valid dates and amounts for the filters'}), 400
     if request.args.get('source'):
         query = query.filter(Income.source == request.args['source'])
+    # Phase 2.2: subcategory/tag filters (mirror of transactions).
+    if request.args.get('subcategory'):
+        try:
+            query = query.filter(Income.subcategory_id == int(request.args['subcategory']))
+        except ValueError:
+            return jsonify({'error': 'Enter a valid subcategory id'}), 400
+    if request.args.get('tag'):
+        from models import IncomeTag, Tag
+        query = query.join(IncomeTag, IncomeTag.income_id == Income.id) \
+            .join(Tag, Tag.id == IncomeTag.tag_id) \
+            .filter(Tag.user_id == user_id, db.func.lower(Tag.name) == request.args['tag'].strip().lower())
     if request.args.get('payment_method'):
         query = query.filter(Income.payment_method == request.args['payment_method'])
 
@@ -1788,11 +2330,22 @@ def filter_incomes():
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
+    from taxonomy import tags_map
+    tag_map = tags_map(user_id, Income, [i.id for i in incomes])
+    sub_ids = {i.subcategory_id for i in incomes if i.subcategory_id}
+    sub_names = {}
+    if sub_ids:
+        from models import Category
+        sub_names = {c.id: c.name for c in Category.query.filter(
+            Category.id.in_(sub_ids), Category.user_id == user_id).all()}
     return jsonify({
         'incomes': [{
             'id': i.id,
             'accountId': i.account_id,
             'source': i.source,
+            'subcategoryId': i.subcategory_id,
+            'subcategory': sub_names.get(i.subcategory_id),
+            'tags': tag_map.get(i.id, []),
             'amount': i.amount,
             'date': i.date.strftime('%Y-%m-%d'),
             'paymentMethod': i.payment_method,
@@ -1814,6 +2367,7 @@ def overview():
         return jsonify(error='Choose a valid month and year'), 400
 
     start = date(year, month, 1)
+    end = date(year + (month == 12), month % 12 + 1, 1)
     income = Income.query.filter_by(user_id=user_id)
     expenses = Transaction.query.filter_by(user_id=user_id)
 
@@ -1821,34 +2375,88 @@ def overview():
         amount = expense_amount() if model is Transaction else model.amount
         return query.with_entities(db.func.sum(amount)).scalar() or ZERO_MONEY
 
-    opening = total(income.filter(Income.date < start), Income) - total(expenses.filter(Transaction.date < start), Transaction)
+    # AUDIT-R1: derived loan interest joins opening/month totals exactly
+    # once (principal never enters); breakdowns fold it into the
+    # 'Interest' / 'Loan' labels so they reconcile with the totals.
+    paid_before, received_before = loan_interest_in_window(
+        user_id, LoanRepayment.date, None, start)
+    paid_month, received_month = loan_interest_in_window(
+        user_id, LoanRepayment.date, start, end)
+    opening = (total(income.filter(Income.date < start), Income) + _scalar_sum(received_before)
+               - total(expenses.filter(Transaction.date < start), Transaction)
+               - _scalar_sum(paid_before))
     month_income = income.filter(*month_bounds(Income.date, month, year))
     month_expenses = expenses.filter(*month_bounds(Transaction.date, month, year))
-    received = total(month_income, Income)
-    spent = total(month_expenses, Transaction)
+    received = total(month_income, Income) + _scalar_sum(received_month)
+    spent = total(month_expenses, Transaction) + _scalar_sum(paid_month)
 
-    def breakdown(query, column, amount):
+    def breakdown(query, column, amount, kind, derived_label):
         total_amount = db.func.sum(amount)
         rows = query.with_entities(column, total_amount).group_by(column).order_by(total_amount.desc(), column).all()
-        return [dict(label=label, amount=value) for label, value in rows]
+        result = [dict(label=label, amount=value) for label, value in rows]
+        interest_total = (_scalar_sum(paid_month) if kind == 'expense'
+                          else _scalar_sum(received_month))
+        # AUDIT-R1 fix (user gate): each breakdown gets exactly ONE
+        # derived label — sources/categories fold into 'Interest',
+        # payment methods into 'Loan' — never both.
+        if interest_total > 0:
+            present = {row['label'] for row in result}
+            if derived_label in present:
+                for row in result:
+                    if row['label'] == derived_label:
+                        row['amount'] = (row['amount'] or ZERO_MONEY) + interest_total
+            else:
+                result.append(dict(label=derived_label, amount=interest_total))
+        result.sort(key=lambda r: (-(r['amount'] or ZERO_MONEY), r['label'] or ''))
+        return result
 
+    # AUDIT-R3: account kinds for the per-visit savings mask.
+    account_kinds = {a.id: a.kind for a in Account.query.filter_by(user_id=user_id).all()}
     recent = [
         dict(id=item.id, type='income', label=item.source, amount=item.amount, date=item.date.isoformat(),
-             paymentMethod=item.payment_method, notes=item.notes)
+             paymentMethod=item.payment_method, notes=item.notes,
+             accountKind=account_kinds.get(item.account_id))
         for item in month_income.order_by(Income.date.desc(), Income.id.desc()).limit(8)
     ] + [
         dict(id=item.id, type='refund' if item.refund_of else 'expense',
              label=item.category, amount=(-item.amount if item.refund_of else item.amount),
              refundOf=item.refund_of, cardId=item.card_id, date=item.date.isoformat(),
-             paymentMethod=item.payment_method, notes=item.notes)
+             paymentMethod=item.payment_method, notes=item.notes,
+             accountKind=account_kinds.get(item.account_id))
         for item in month_expenses.order_by(Transaction.date.desc(), Transaction.id.desc()).limit(8)
     ]
+    # AUDIT-R1: derived interest rows surface in recent activity too
+    # (principal never appears here).
+    interest_recent = (db.session.query(LoanRepayment, Loan)
+                       .join(Loan, Loan.id == LoanRepayment.loan_id)
+                       .filter(LoanRepayment.user_id == user_id,
+                               LoanRepayment.interest_amount > 0,
+                               LoanRepayment.date >= start, LoanRepayment.date < end)
+                       .order_by(LoanRepayment.date.desc(), LoanRepayment.id.desc()).all())
+    for repayment, loan in interest_recent:
+        recent.append(dict(
+            id=repayment.id,
+            type='interest_received' if loan.direction == 'lent' else 'interest_paid',
+            label=loan.name, amount=repayment.interest_amount,
+            date=repayment.date.isoformat(), paymentMethod=LOAN_METHOD,
+            notes=f'Interest on {loan.name}',
+            accountKind=account_kinds.get(repayment.account_id)))
+    # Phase 2.3 remainder: signed balance-only adjustments surface in
+    # recent activity (they never enter the totals above).
+    from models import Adjustment
+    for adj in (Adjustment.query.filter_by(user_id=user_id)
+                .filter(Adjustment.date >= start, Adjustment.date < end)
+                .order_by(Adjustment.date.desc(), Adjustment.id.desc()).limit(8).all()):
+        recent.append(dict(
+            id=adj.id, type='adjustment', label='Adjustment', amount=adj.amount,
+            date=adj.date.isoformat(), paymentMethod=None, notes=adj.notes,
+            accountKind=account_kinds.get(adj.account_id)))
     recent.sort(key=lambda item: (item['date'], item['id']), reverse=True)
     return jsonify(openingBalance=opening, income=received, totalIncome=opening + received, expenses=spent,
                    netBalance=opening + received - spent,
-                   incomeSources=breakdown(month_income, Income.source, Income.amount),
-                   categories=breakdown(month_expenses, Transaction.category, expense_amount()),
-                   paymentMethods=breakdown(month_expenses, Transaction.payment_method, expense_amount()),
+                   incomeSources=breakdown(month_income, Income.source, Income.amount, 'income', INTEREST_LABEL),
+                   categories=breakdown(month_expenses, Transaction.category, expense_amount(), 'expense', INTEREST_LABEL),
+                   paymentMethods=breakdown(month_expenses, Transaction.payment_method, expense_amount(), 'expense', LOAN_METHOD),
                    recent=recent[:8])
 
 
@@ -1860,9 +2468,15 @@ def entry_detail(entry_id, is_income):
     item = model.query.filter_by(id=entry_id, user_id=get_jwt_identity()).first()
     if item is None:
         return jsonify(error='Transaction not found'), 404
+    from taxonomy import subcategory_view, tags_for
+    sub = subcategory_view(get_jwt_identity(), item.subcategory_id)
     return jsonify(
         id=item.id, accountId=item.account_id, date=item.date.isoformat(), amount=item.amount,
         paymentMethod=item.payment_method, notes=item.notes, otherSource=item.other_source,
+        # Phase 2.2: taxonomy on detail payloads.
+        subcategoryId=item.subcategory_id,
+        subcategory=sub['name'] if sub else None,
+        tags=tags_for(get_jwt_identity(), model, item.id),
         **({'source': item.source}
            if is_income else
            {'category': item.category, 'refundOf': item.refund_of, 'cardId': item.card_id}),

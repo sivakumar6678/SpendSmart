@@ -1,0 +1,48 @@
+// Phase 6 (bounded): browser PIN lock — a local convenience gate only.
+// It is NOT a credential: the HttpOnly session cookie remains the auth
+// boundary. The verifier is SHA-256(salt + PIN) with a random salt in
+// this browser's localStorage; clearing site data or logging out
+// removes it. Anyone with devtools + storage access can bypass it —
+// it protects against casual shoulder-surfing, nothing more.
+
+const KEY = 'spendsmart-pin-verifier';
+
+function readVerifier() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function pinConfigured() {
+  return readVerifier() !== null;
+}
+
+export async function setPin(pin) {
+  if (typeof pin !== 'string' || pin.length < 4 || pin.length > 12 || !/^\d+$/.test(pin)) {
+    throw new Error('PIN must be 4–12 digits');
+  }
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))]
+    .map(b => b.toString(16).padStart(2, '0')).join('');
+  const verifier = await sha256Hex(`${salt}:${pin}`);
+  localStorage.setItem(KEY, JSON.stringify({ salt, verifier }));
+}
+
+export async function verifyPin(pin) {
+  const stored = readVerifier();
+  if (!stored) return false;
+  const candidate = await sha256Hex(`${stored.salt}:${pin}`);
+  return candidate === stored.verifier;
+}
+
+export function clearPin() {
+  try { localStorage.removeItem(KEY); } catch { /* best-effort */ }
+}

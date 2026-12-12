@@ -24,7 +24,15 @@ const BudgetForm = ({ open, onClose, budget = null }) => {
     category: budget?.category || '',
     amount: budget?.amount || '',
     month: budget?.month || new Date().getMonth() + 1,
-    year: budget?.year || new Date().getFullYear()
+    year: budget?.year || new Date().getFullYear(),
+    // Phase 3 remainder: windowed scopes (monthly default, backward compatible).
+    periodKind: budget?.periodKind || 'monthly',
+    periodStart: budget?.periodStart || '',
+    periodEnd: budget?.periodEnd || '',
+    salaryDay: budget?.salaryDay ?? 1,
+    eventLabel: budget?.eventLabel || '',
+    subcategoryId: budget?.subcategoryId ?? '',
+    accountId: budget?.accountId ?? '',
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -116,7 +124,37 @@ const BudgetForm = ({ open, onClose, budget = null }) => {
             InputProps={{ inputProps: { min: 0, step: 0.01 } }}
           />
 
-          <Box sx={{ display: 'flex', gap: 2, mt: 2 }}>
+          {/* Phase 3 remainder: period kind + scope */}
+          <FormControl fullWidth margin="normal">
+            <InputLabel id="period-kind-label">Period type</InputLabel>
+            <Select labelId="period-kind-label" name="periodKind" value={formData.periodKind} onChange={handleChange} label="Period type">
+              <MenuItem value="monthly">Monthly</MenuItem>
+              <MenuItem value="weekly">Weekly (Mon–Sun)</MenuItem>
+              <MenuItem value="daily">Daily</MenuItem>
+              <MenuItem value="salary">Salary cycle</MenuItem>
+              <MenuItem value="custom">Custom range</MenuItem>
+              <MenuItem value="event">Event</MenuItem>
+            </Select>
+          </FormControl>
+          {formData.periodKind === 'salary' && (
+            <TextField fullWidth margin="normal" label="Salary day (1–28)" name="salaryDay" type="number"
+              value={formData.salaryDay} onChange={handleChange} inputProps={{ min: 1, max: 28, step: 1 }} />
+          )}
+          {formData.periodKind === 'event' && (
+            <TextField fullWidth margin="normal" label="Event name" name="eventLabel"
+              value={formData.eventLabel} onChange={handleChange} inputProps={{ maxLength: 120 }} />
+          )}
+          {(formData.periodKind === 'weekly' || formData.periodKind === 'daily' || formData.periodKind === 'salary') && (
+            <TextField fullWidth margin="normal" label="Anchor date" name="periodStart" type="date"
+              value={formData.periodStart} onChange={handleChange} InputLabelProps={{ shrink: true }} />
+          )}
+          {(formData.periodKind === 'custom' || formData.periodKind === 'event') && <>
+            <TextField fullWidth margin="normal" label="Start date" name="periodStart" type="date"
+              value={formData.periodStart} onChange={handleChange} InputLabelProps={{ shrink: true }} />
+            <TextField fullWidth margin="normal" label="End date (inclusive)" name="periodEnd" type="date"
+              value={formData.periodEnd} onChange={handleChange} InputLabelProps={{ shrink: true }} />
+          </>}
+          {formData.periodKind === 'monthly' && <Box sx={{ display: 'flex', gap: 2, mt: 2 }}>
             <FormControl fullWidth>
               <InputLabel id="month-label">Month</InputLabel>
               <Select
@@ -141,7 +179,7 @@ const BudgetForm = ({ open, onClose, budget = null }) => {
               onChange={handleChange}
               InputProps={{ inputProps: { min: 2020, max: 2030 } }}
             />
-          </Box>
+          </Box>}
 
           {error && (
             <Typography color="error" variant="body2" sx={{ mt: 2 }}>

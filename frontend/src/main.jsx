@@ -8,6 +8,14 @@ import theme from './theme';
 import './index.css'
 import App from './App.jsx'
 
+// Phase 6: register the service worker (app-shell + read cache).
+// Failure here must never break the app (unsupported browsers, HTTP).
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* offline is best-effort */ });
+  });
+}
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <ThemeProvider theme={theme}>

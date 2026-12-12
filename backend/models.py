@@ -1,4 +1,5 @@
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
+from sqlalchemy import event
 import uuid
 from extensions import db, bcrypt
 
@@ -33,6 +34,72 @@ class User(db.Model):
         return f'<User {self.username}>'
 
 
+# Phase 2.2: owned category taxonomy. Categories are per-user entities
+# (kind expense|income); subcategories are child categories (parent_id).
+# Transactions/incomes keep a DENORMALIZED category/source string synced
+# from the entity name so every existing aggregate (budgets, analytics,
+# overview) keeps working unchanged, plus subcategory_id for drill-down.
+class Category(db.Model):
+    __tablename__ = 'categories'
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'kind', 'parent_id', 'name',
+                            name='uq_category_user_kind_parent_name'),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
+    kind = db.Column(db.String(10), nullable=False)  # expense | income
+    parent_id = db.Column(db.Integer, db.ForeignKey('categories.id', ondelete='CASCADE'),
+                          nullable=True, index=True)
+    name = db.Column(db.String(100), nullable=False)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class Tag(db.Model):
+    __tablename__ = 'tags'
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'name', name='uq_tag_user_name'),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
+    name = db.Column(db.String(50), nullable=False)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class TransactionTag(db.Model):
+    __tablename__ = 'transaction_tags'
+    __table_args__ = (
+        db.UniqueConstraint('transaction_id', 'tag_id', name='uq_transaction_tag'),
+    )
+    transaction_id = db.Column(db.Integer, db.ForeignKey('transactions.id', ondelete='CASCADE'),
+                               primary_key=True)
+    tag_id = db.Column(db.Integer, db.ForeignKey('tags.id', ondelete='CASCADE'), primary_key=True)
+
+
+class IncomeTag(db.Model):
+    __tablename__ = 'income_tags'
+    __table_args__ = (
+        db.UniqueConstraint('income_id', 'tag_id', name='uq_income_tag'),
+    )
+    income_id = db.Column(db.Integer, db.ForeignKey('incomes.id', ondelete='CASCADE'),
+                          primary_key=True)
+    tag_id = db.Column(db.Integer, db.ForeignKey('tags.id', ondelete='CASCADE'), primary_key=True)
+
+
+# Phase 2.3 remainder (user decision 2026-12-12): an adjustment is a
+# signed balance-only correction on one account. It moves the derived
+# account balance but NEVER enters income/expense totals, budgets or
+# analytics (same class as transfers/principal per Module 01 safeguards).
+class Adjustment(db.Model):
+    __tablename__ = 'adjustments'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
+    account_id = db.Column(db.Integer, db.ForeignKey('accounts.id'), nullable=True, index=True)
+    amount = db.Column(db.Numeric(18, 2), nullable=False)  # signed; nonzero
+    date = db.Column(db.Date, nullable=False, index=True)
+    notes = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+
+
 # Transaction Model (Note: Handles Expenses)
 class Transaction(db.Model):
     __tablename__ = 'transactions'
@@ -47,6 +114,10 @@ class Transaction(db.Model):
     # card (liability), not paid from an account. Such rows have no
     # account_id; settlements are CreditCardPayment rows, never expenses.
     card_id = db.Column(db.Integer, db.ForeignKey('credit_cards.id'), nullable=True, index=True)
+    # Phase 2.2: subcategory (child Category of the expense category).
+    # `category` stays the denormalized parent name for aggregates.
+    subcategory_id = db.Column(db.Integer, db.ForeignKey('categories.id', ondelete='SET NULL'),
+                               nullable=True, index=True)
     category = db.Column(db.String(100), nullable=False)
     amount = db.Column(db.Numeric(18, 2), nullable=False)
     date = db.Column(db.Date, default=lambda: datetime.now(timezone.utc), nullable=False)
@@ -64,6 +135,10 @@ class Income(db.Model):
     account_id = db.Column(db.Integer, db.ForeignKey('accounts.id'), nullable=True, index=True)
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    # Phase 2.2: subcategory of the source category; `source` stays
+    # the denormalized parent name for aggregates.
+    subcategory_id = db.Column(db.Integer, db.ForeignKey('categories.id', ondelete='SET NULL'),
+                               nullable=True, index=True)
     source = db.Column(db.String(100), nullable=False)
     amount = db.Column(db.Numeric(18, 2), nullable=False)
     date = db.Column(db.Date, default=lambda: datetime.now(timezone.utc), nullable=False)
@@ -78,25 +153,40 @@ class Income(db.Model):
 # Budget Model
 class Budget(db.Model):
     __tablename__ = 'budgets'
-    # Checkpoint 3.2: rollover support. `amount` stays the *own* monthly
-    # envelope (entered/allocated). `carried_from_previous` records money
-    # explicitly carried forward from the previous month's same-category
-    # budget (unused portion only). Effective limit for a month is
-    # amount + carried_from_previous; carrying reduces the source
-    # budget's amount by the carried sum so nothing double-counts.
-    # Rollover rules for non-monthly budgets remain unclarified upstream,
-    # so 3.2 covers monthly budgets only.
-    # Checkpoint 1C.2: DB-enforced uniqueness per user + normalized category
-    # + month + year. category_key is a stored generated column so SQLite and
-    # MySQL enforce the same key as the route pre-check (lower(trim(...)),
-    # NULL category treated as '' = total budget).
+    # Checkpoint 3.2: rollover support. `amount` stays the *own* envelope
+    # (entered/allocated). `carried_from_previous` records money explicitly
+    # carried forward from the previous same-scope window (unused portion
+    # only). Effective limit for a window is amount + carried_from_previous;
+    # carrying reduces the source budget so nothing double-counts.
+    # Phase 3 remainder (user decision 2026-12-12): generalized windows —
+    # period_kind monthly|weekly|daily|custom|salary|event with explicit
+    # [period_start, period_end); month/year remain the monthly anchor.
+    # Subcategory/wallet scopes via subcategory_id/account_id (nullable).
+    # Checkpoint 1C.2 originally enforced monthly uniqueness at the DB
+    # level. Phase 3 widened scopes include NULL subcategory/account/
+    # period_start values, which SQL unique indexes treat as distinct —
+    # so the widened key CANNOT be a plain DB unique (verified by the
+    # user gate: duplicate monthly rows with NULL scopes slipped past).
+    # Enforcement is the user-row-locked app pre-check in
+    # add_budget/update_budget/rollover (serialized per user); the old
+    # constraint name is retained for the index objects the migration
+    # creates/drops. See TEST_REPORT Phase 3 fix pass.
     __table_args__ = (
-        db.UniqueConstraint('user_id', 'category_key', 'month', 'year',
-                            name='uq_budget_user_category_period'),
+        db.Index('ix_budget_scope_identity', 'user_id', 'category_key',
+                 'subcategory_id', 'account_id', 'period_kind', 'period_start'),
     )
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
     category = db.Column(db.String(100), nullable=True)  # NULL = total budget
+    subcategory_id = db.Column(db.Integer, db.ForeignKey('categories.id', ondelete='SET NULL'),
+                               nullable=True, index=True)
+    account_id = db.Column(db.Integer, db.ForeignKey('accounts.id', ondelete='SET NULL'),
+                           nullable=True, index=True)
+    period_kind = db.Column(db.String(12), nullable=False, default='monthly')
+    period_start = db.Column(db.Date, nullable=True, index=True)
+    period_end = db.Column(db.Date, nullable=True)  # exclusive
+    event_label = db.Column(db.String(120), nullable=True)
+    salary_day = db.Column(db.Integer, nullable=True)  # salary anchor day 1..28
     # MySQL: STORED (migration adds it that way). SQLite cannot ADD a
     # STORED column and autogenerate would emit STORED, so the model
     # declares a VIRTUAL computed column; the unique constraint below
@@ -114,6 +204,25 @@ class Budget(db.Model):
 
     def __repr__(self):
         return f'<Budget {self.category or "Total"} - {self.amount}>'
+
+
+@event.listens_for(Budget, 'before_insert')
+@event.listens_for(Budget, 'before_update')
+def _normalize_monthly_budget_window(mapper, connection, target):
+    """Keep legacy monthly constructions windowed.
+
+    Allocation-created and direct ORM budgets supply only month/year.
+    Materialize their monthly [start, end) window before persistence so
+    scope lookups and the widened unique key work consistently. Explicit
+    non-monthly windows are left untouched."""
+    if (target.period_kind or 'monthly') != 'monthly':
+        return
+    if target.month is None or target.year is None:
+        return
+    start = date(target.year, target.month, 1)
+    target.period_start = start
+    target.period_end = date(
+        target.year + (target.month == 12), target.month % 12 + 1, 1)
 
 
 # Saving Goal Model
@@ -135,6 +244,12 @@ class SavingGoal(db.Model):
     priority = db.Column(db.Integer, nullable=False, default=3)
     pocket_id = db.Column(db.Integer, db.ForeignKey('savings_pockets.id', ondelete='SET NULL'),
                           nullable=True, index=True)
+    # Phase 3 remainder (user decision 2026-12-12): optional direct
+    # account link (mutually exclusive with pocket_id at the API layer;
+    # pocket implies its account). Allocation contributions to an
+    # account-linked goal are capacity-checked against that account.
+    account_id = db.Column(db.Integer, db.ForeignKey('accounts.id', ondelete='SET NULL'),
+                           nullable=True, index=True)
     kind = db.Column(db.String(20), nullable=False, default='goal')
     completed = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -267,12 +382,28 @@ class ScheduleOccurrence(db.Model):
     schedule_id = db.Column(db.Integer, db.ForeignKey('schedules.id'), nullable=False)
     due_date = db.Column(db.Date, nullable=False)
     action = db.Column(db.String(10), nullable=False)
+    # AUDIT-R2: durable linkage to the entry an occurrence materialized
+    # (income or transaction). Replaces the notes==title heuristic in
+    # analytics. Nullable: skipped occurrences and pre-R2 rows that
+    # could not be matched by the backfill stay unlinked.
+    entry_id = db.Column(db.Integer, nullable=True, index=True)
+    entry_kind = db.Column(db.String(10), nullable=True)  # income | expense
     __table_args__ = (db.UniqueConstraint('schedule_id', 'due_date', name='uq_schedule_due'),)
 
 class RevokedSession(db.Model):
     __tablename__ = 'revoked_sessions'
     jti = db.Column(db.String(36), primary_key=True)
     expires_at = db.Column(db.BigInteger, nullable=False)
+
+
+# AUDIT-R3: shared auth-throttle counters (fixed 60s windows) so limits
+# hold across workers/restarts, not per-process.
+class AuthAttempt(db.Model):
+    __tablename__ = 'auth_attempts'
+    ip = db.Column(db.String(45), primary_key=True)
+    endpoint = db.Column(db.String(80), primary_key=True)
+    window_start = db.Column(db.Integer, primary_key=True)
+    count = db.Column(db.Integer, nullable=False, default=0)
 
 
 # Checkpoint 2.5: credit card liability. Charges are Transactions with
@@ -291,6 +422,9 @@ class CreditCard(db.Model):
     credit_limit = db.Column(db.Numeric(18, 2), nullable=False)
     statement_day = db.Column(db.Integer, nullable=False)  # 1..28
     due_day = db.Column(db.Integer, nullable=False)  # 1..31
+    # Phase 2.5 completion: minimum-due percentage for derived statements
+    # (percent of closing outstanding, default 5).
+    min_due_percent = db.Column(db.Numeric(6, 3), nullable=False, default=5)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
 
@@ -302,6 +436,34 @@ class CreditCardPayment(db.Model):
     account_id = db.Column(db.Integer, db.ForeignKey('accounts.id'), nullable=False, index=True)
     amount = db.Column(db.Numeric(18, 2), nullable=False)
     date = db.Column(db.Date, nullable=False)
+    # Phase 2.5 completion: set when this settlement pays an EMI
+    # installment (NULL = ordinary card payment).
+    emi_plan_id = db.Column(db.Integer, db.ForeignKey('emi_plans.id', ondelete='SET NULL'),
+                            nullable=True, index=True)
+
+
+# Phase 2.5 completion (user decision 2026-12-12): EMI conversion of an
+# existing card charge. The charge stays ONE expense (converted once,
+# never double-counted); installments are recorded as settlements
+# against the plan (CreditCardPayment rows tagged with emi_plan_id,
+# funded from an account like ordinary card payments — never expenses).
+# Interest/fees are explicit card-linked expense entries (category
+# 'Interest'/'Fee') that raise outstanding exactly once.
+class EmiPlan(db.Model):
+    __tablename__ = 'emi_plans'
+    __table_args__ = (
+        db.UniqueConstraint('transaction_id', name='uq_emi_plan_transaction'),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
+    card_id = db.Column(db.Integer, db.ForeignKey('credit_cards.id'), nullable=False, index=True)
+    transaction_id = db.Column(db.Integer, db.ForeignKey('transactions.id'), nullable=False)
+    principal_amount = db.Column(db.Numeric(18, 2), nullable=False)
+    annual_rate = db.Column(db.Numeric(6, 3), nullable=False, default=0)
+    tenure_months = db.Column(db.Integer, nullable=False)
+    installment_amount = db.Column(db.Numeric(18, 2), nullable=False)
+    start_date = db.Column(db.Date, nullable=False)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 # Checkpoint 2.6: loans (bank loans + personal lending/borrowing).
@@ -436,10 +598,66 @@ class EntryChange(db.Model):
     __tablename__ = 'entry_changes'
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
-    entry_kind = db.Column(db.String(10), nullable=False)  # income | expense
+    # Phase 2.7 completion: income|expense|adjustment|transfer|
+    # card_payment|loan_repayment|emi_payment
+    entry_kind = db.Column(db.String(20), nullable=False)
     entry_id = db.Column(db.Integer, nullable=False, index=True)
     action = db.Column(db.String(10), nullable=False)  # create | update | delete | undo
     before_json = db.Column(db.Text, nullable=True)
     after_json = db.Column(db.Text, nullable=True)
     undoes_change_id = db.Column(db.Integer, db.ForeignKey('entry_changes.id'), nullable=True)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+
+
+# Phase 6 (user decision 2026-12-12): bounded ecosystem controls.
+# - user_preferences: one server-side row per user (theme, currency
+#   label, salary anchor, optional all-amount privacy, dashboard and
+#   notification choices). Currency is a display label only; amounts
+#   remain INR-denominated exact decimals (no FX conversion).
+# - login_sessions: one row per issued JWT jti so sessions can be
+#   listed/revoked. The existing one-hour cookie remains the credential.
+# - idempotency_keys: receipts for offline-queued income/expense
+#   creates. A replay with the same key returns the original entry id
+#   instead of duplicating the financial write.
+class UserPreference(db.Model):
+    __tablename__ = 'user_preferences'
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'),
+                        primary_key=True)
+    theme = db.Column(db.String(16), nullable=False, default='light')
+    currency = db.Column(db.String(8), nullable=False, default='INR')
+    salary_day = db.Column(db.Integer, nullable=True)  # 1..28, null = unset
+    privacy_all_amounts = db.Column(db.Boolean, nullable=False, default=False)
+    dashboard_widgets_json = db.Column(db.Text, nullable=True)
+    notification_prefs_json = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc),
+                           onupdate=lambda: datetime.now(timezone.utc))
+
+
+class LoginSession(db.Model):
+    __tablename__ = 'login_sessions'
+    __table_args__ = (
+        db.UniqueConstraint('jti', name='uq_login_session_jti'),
+    )
+    jti = db.Column(db.String(36), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'),
+                        nullable=False, index=True)
+    user_agent = db.Column(db.String(300), nullable=True)
+    ip_address = db.Column(db.String(45), nullable=True)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    expires_at = db.Column(db.BigInteger, nullable=False)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+
+
+class IdempotencyKey(db.Model):
+    __tablename__ = 'idempotency_keys'
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'key', name='uq_idempotency_user_key'),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'),
+                        nullable=False, index=True)
+    key = db.Column(db.String(80), nullable=False)
+    endpoint = db.Column(db.String(80), nullable=False)
+    entry_kind = db.Column(db.String(20), nullable=False)  # income | expense
+    entry_id = db.Column(db.Integer, nullable=False)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))

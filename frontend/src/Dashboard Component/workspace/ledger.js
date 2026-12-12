@@ -1,11 +1,9 @@
-import { moneyValue } from './money';
+import { formatMoney } from './money';
 
-const underlying = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
-
-// API money values are exact decimal strings (1C.1); normalize before
-// formatting so Intl never receives a raw string or a drifted float chain.
+// AUDIT-R2: format through the exact integer-paise formatter so
+// DECIMAL(18,2) maxima display without float64 drift.
 export const money = {
-  format: (value) => underlying.format(moneyValue(value)),
+  format: (value) => formatMoney(value),
 };
 
 export function localDate(date = new Date()) {

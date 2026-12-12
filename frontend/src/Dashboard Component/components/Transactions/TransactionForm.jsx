@@ -1,6 +1,6 @@
 import AccountSelect from '../../workspace/AccountSelect';
 import PropTypes from 'prop-types';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { 
   Dialog, 
   DialogTitle, 
@@ -18,6 +18,8 @@ import {
 import { useAppContext } from '../../context/dashboardContext';
 import { moneyValue } from '../../workspace/money';
 import { expenseCategories, incomeSources, withCustomOptions } from '../../utils/categoryOptions';
+import TagInput from '../../workspace/TagInput';
+import { useTaxonomy } from '../../workspace/useTaxonomy';
 
 const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', onSaved = onClose }) => {
   const { updateTransaction, updateIncome } = useAppContext();
@@ -28,8 +30,28 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
     date: transaction?.date || new Date().toISOString().split('T')[0],
     payment_method: transaction?.paymentMethod || transaction?.payment_method || 'Cash',
     notes: transaction?.notes || '',
-    accountId: transaction?.accountId ?? ''
+    accountId: transaction?.accountId ?? '',
+    // Phase 2.2: taxonomy (only sent when the dialog was opened with them).
+    subcategoryId: transaction?.subcategoryId ?? '',
+    subcategory: transaction?.subcategory || '',
+    tags: transaction?.tags || [],
   });
+  // Phase 2.2: owned taxonomy for subcategory options + known tags.
+  const { subcategoriesOf, tags: knownTags } = useTaxonomy(type);
+  // Phase 5: exact-notes category suggestion (manual apply only).
+  const [suggestion, setSuggestion] = useState(null);
+  useEffect(() => {
+    const notes = (formData.notes || '').trim();
+    if (notes.length < 3) { setSuggestion(null); return undefined; }
+    const timer = setTimeout(async () => {
+      try {
+        const { apiService } = await import('../../../services/api');
+        const data = await apiService.get(`/suggestions/category?kind=${type}&notes=${encodeURIComponent(notes)}`);
+        setSuggestion(data.suggestions?.[0] || null);
+      } catch { setSuggestion(null); }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [formData.notes, type]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -69,6 +91,13 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
         ...formData,
         amount: String(formData.amount)
       };
+      // Clear stale subcategory when the parent label changed.
+      const parentLabel = type === 'expense' ? formData.category : formData.source;
+      const validSubs = subcategoriesOf(parentLabel);
+      if (formData.subcategoryId && !validSubs.some(s => s.id === Number(formData.subcategoryId))) {
+        transactionData.subcategoryId = '';
+        transactionData.subcategory = '';
+      }
       // The shared API validator rejects an empty label even when that label
       // belongs to the other transaction type.
       if (type === 'income') delete transactionData.category;
@@ -140,6 +169,43 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
             </FormControl>
           )}
 
+          {/* Phase 2.2: subcategory of the chosen parent (optional). */}
+          <FormControl fullWidth margin="normal">
+            <InputLabel id="subcategory-label">Subcategory (optional)</InputLabel>
+            <Select
+              labelId="subcategory-label"
+              name="subcategoryId"
+              value={formData.subcategoryId}
+              onChange={event => {
+                const selected = subcategoriesOf(type === 'expense' ? formData.category : formData.source)
+                  .find(s => String(s.id) === String(event.target.value));
+                setFormData(prev => ({
+                  ...prev,
+                  subcategoryId: event.target.value,
+                  subcategory: selected?.name || '',
+                }));
+              }}
+              label="Subcategory (optional)"
+            >
+              <MenuItem value="">None</MenuItem>
+              {subcategoriesOf(type === 'expense' ? formData.category : formData.source).map(sub => (
+                <MenuItem key={sub.id} value={sub.id}>{sub.name}</MenuItem>
+              ))}
+              {formData.subcategory && !subcategoriesOf(type === 'expense' ? formData.category : formData.source)
+                .some(s => s.name === formData.subcategory) && (
+                <MenuItem value={formData.subcategoryId || formData.subcategory}>{formData.subcategory}</MenuItem>
+              )}
+            </Select>
+          </FormControl>
+
+          <Box sx={{ mt: 2 }}>
+            <TagInput
+              value={formData.tags}
+              allTags={knownTags}
+              onChange={tags => setFormData(prev => ({ ...prev, tags }))}
+            />
+          </Box>
+
           <TextField
             margin="normal"
             required
@@ -190,6 +256,21 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
             multiline
             rows={2}
           />
+
+          {/* Phase 5 suggestion: never auto-applied; user chooses. */}
+          {suggestion && (
+            <Box sx={{ mt: 1 }}>
+              <Typography variant="caption" color="text.secondary">
+                Suggested from your notes history ({suggestion.count}×):
+              </Typography>{' '}
+              <Button size="small" variant="outlined"
+                onClick={() => setFormData(prev => type === 'expense'
+                  ? { ...prev, category: suggestion.category, subcategoryId: suggestion.subcategoryId ?? '' }
+                  : { ...prev, source: suggestion.category, subcategoryId: suggestion.subcategoryId ?? '' })}>
+                {suggestion.category}{suggestion.subcategoryName ? ` / ${suggestion.subcategoryName}` : ''}
+              </Button>
+            </Box>
+          )}
 
           {error && (
             <Typography color="error" variant="body2" sx={{ mt: 2 }}>

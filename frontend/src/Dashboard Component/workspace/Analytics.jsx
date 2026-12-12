@@ -10,11 +10,13 @@ import EmptyState from '../components/common/EmptyState';
 import LoadingIndicator from '../components/common/LoadingIndicator';
 
 // Checkpoint 4.1: period-aware analytics aggregates (actuals only).
-// Presets: daily/weekly/monthly/quarterly/yearly/salary (1st-anchored)/
-// custom range. Savings figures stay hidden unless explicitly requested.
+// Presets: daily/weekly/monthly/quarterly/yearly/custom range.
+// AUDIT-R2: 'salary' removed until per-user cycle settings exist;
+// debt/net-worth figures are as of period end, with today's snapshot
+// shown separately. Savings figures stay hidden unless requested.
 const PRESETS = [
   ['daily', 'Daily'], ['weekly', 'Weekly (Mon–Sun)'], ['monthly', 'Monthly'],
-  ['quarterly', 'Quarterly'], ['yearly', 'Yearly'], ['salary', 'Salary cycle'], ['custom', 'Custom range'],
+  ['quarterly', 'Quarterly'], ['yearly', 'Yearly'], ['custom', 'Custom range'],
 ];
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -24,7 +26,7 @@ const breakdownRowShape = {
   count: PropTypes.number,
 };
 
-function BreakdownTable({ title, rows }) {
+function BreakdownTable({ title, rows, onPick }) {
   const list = rows ?? [];
   return <section className="ledger-panel">
     <h2>{title}</h2>
@@ -32,7 +34,8 @@ function BreakdownTable({ title, rows }) {
     {!!list.length && <Table size="small">
       <TableHead><TableRow><TableCell>Label</TableCell><TableCell align="right">Amount</TableCell><TableCell align="right">Entries</TableCell></TableRow></TableHead>
       <TableBody>
-        {list.map(row => <TableRow key={row.label}>
+        {list.map(row => <TableRow key={row.label} onClick={onPick ? () => onPick(row.label) : undefined}
+            style={onPick ? { cursor: 'pointer' } : undefined}>
           <TableCell>{row.label}</TableCell>
           <TableCell align="right">{money.format(row.amount)}</TableCell>
           <TableCell align="right">{row.count}</TableCell>
@@ -45,6 +48,7 @@ function BreakdownTable({ title, rows }) {
 BreakdownTable.propTypes = {
   title: PropTypes.string,
   rows: PropTypes.arrayOf(PropTypes.shape(breakdownRowShape)),
+  onPick: PropTypes.func,
 };
 
 export default function Analytics() {
@@ -56,16 +60,33 @@ export default function Analytics() {
   const [startDate, setStartDate] = useState(localDate());
   const [endDate, setEndDate] = useState(localDate());
   const [includeSavings, setIncludeSavings] = useState(false);
+  // Phase 4.2–4.5: comparison + drill-down + widget visibility.
+  const [compare, setCompare] = useState(false);
+  const [drillCategory, setDrillCategory] = useState(null);
+  const [drillSource, setDrillSource] = useState(null);
+  const WIDGET_KEY = 'spendsmart-analytics-widgets';
+  const [hiddenWidgets, setHiddenWidgets] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(WIDGET_KEY) || '[]')); }
+    catch { return new Set(); }
+  });
+  const toggleWidget = id => setHiddenWidgets(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    try { localStorage.setItem(WIDGET_KEY, JSON.stringify([...next])); } catch { /* best-effort */ }
+    return next;
+  });
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
   const periodQuery = useCallback(() => {
     const base = new URLSearchParams({ preset, month: String(month), year: String(year), includeSavings: includeSavings ? '1' : '0' });
-    if (preset === 'daily' || preset === 'weekly' || preset === 'salary') base.set('date', anchor);
+    if (preset === 'daily' || preset === 'weekly') base.set('date', anchor);
     if (preset === 'custom') { base.set('start', startDate); base.set('end', endDate); }
+    if (compare) base.set('compare', 'previous');
+    base.set('drilldown', '1');
     return base.toString();
-  }, [preset, month, year, anchor, startDate, endDate, includeSavings]);
+  }, [preset, month, year, anchor, startDate, endDate, includeSavings, compare]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -90,8 +111,8 @@ export default function Analytics() {
       <TextField select size="small" label="Period" value={preset} onChange={e => setPreset(e.target.value)}>
         {PRESETS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
       </TextField>
-      {(preset === 'daily' || preset === 'weekly' || preset === 'salary') && (
-        <TextField size="small" type="date" label={preset === 'salary' ? 'Any date in cycle' : 'Date'} value={anchor}
+      {(preset === 'daily' || preset === 'weekly') && (
+        <TextField size="small" type="date" label="Date" value={anchor}
           onChange={e => setAnchor(e.target.value)} InputLabelProps={{ shrink: true }} />
       )}
       {(preset === 'monthly' || preset === 'quarterly' || preset === 'yearly') && <>
@@ -108,7 +129,27 @@ export default function Analytics() {
       </>}
       <FormControlLabel label="Include savings figures"
         control={<Switch checked={includeSavings} onChange={e => setIncludeSavings(e.target.checked)} />} />
+      {/* Phase 4.3: compare with the preceding equal window. */}
+      <FormControlLabel label="Compare to previous period"
+        control={<Switch checked={compare} onChange={e => setCompare(e.target.checked)} />} />
       <Button variant="contained" onClick={load}>Refresh</Button>
+      {/* Phase 4.5 (user decision): CSV per domain. Savings amounts stay
+          masked unless savings figures are included above. */}
+      <span>
+        {['transactions', 'income', 'budgets', 'goals', 'cards', 'loans', 'accounts'].map(domain => (
+          <Button key={domain} size="small" href={`/api/exports/${domain}.csv?includeSavings=${includeSavings ? '1' : '0'}`}>
+            {domain} CSV
+          </Button>
+        ))}
+      </span>
+      {/* Phase 4.5 widgets: show/hide, persisted per browser. */}
+      <span>
+        {['patterns', 'wallets', 'debt', 'goals'].map(id => (
+          <Button key={id} size="small" onClick={() => toggleWidget(id)}>
+            {hiddenWidgets.has(id) ? `Show ${id}` : `Hide ${id}`}
+          </Button>
+        ))}
+      </span>
     </div>
 
     {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -124,18 +165,62 @@ export default function Analytics() {
         <section className="ledger-panel"><h2>Income</h2><strong>{money.format(data.totals.income)}</strong><p>Recorded in period</p></section>
         <section className="ledger-panel"><h2>Expenses</h2><strong>{money.format(data.totals.expenses)}</strong>
           <p>Essential {money.format(data.essentialTotal)} · Optional {money.format(data.optionalTotal)}</p></section>
-        <section className="ledger-panel"><h2>Net worth</h2><strong>{money.format(data.netWorth.net)}</strong>
-          <p>Assets {money.format(data.netWorth.assets)} − liabilities {money.format(data.netWorth.liabilities)}{data.netWorth.includesSavingsAccounts ? '' : ' (savings accounts excluded)'}</p></section>
+        <section className="ledger-panel"><h2>Net worth (period end)</h2><strong>{money.format(data.netWorth.net)}</strong>
+          <p>Assets {money.format(data.netWorth.assets)} − liabilities {money.format(data.netWorth.liabilities)}{data.netWorth.includesSavingsAccounts ? '' : ' (savings accounts excluded)'}</p>
+          {data.current && <p>Today: net {money.format(data.current.netWorth)} · card {money.format(data.current.cardOutstanding)} · debt {money.format(data.current.debtPrincipal)}</p>}</section>
       </div>
 
       <div className="ledger-columns">
-        <BreakdownTable title="Expenses by category" rows={data.categories} />
-        <BreakdownTable title="Income by source" rows={data.incomeSources} />
+        <BreakdownTable title="Expenses by category" rows={data.categories}
+          onPick={label => setDrillCategory(prev => prev === label ? null : label)} />
+        <BreakdownTable title="Income by source" rows={data.incomeSources}
+          onPick={label => setDrillSource(prev => prev === label ? null : label)} />
         <BreakdownTable title="Expenses by payment method" rows={data.paymentMethods} />
         <BreakdownTable title="Income by payment method" rows={data.incomeMethods} />
       </div>
 
-      <section className="ledger-panel">
+      {/* Phase 4.2 drill-down: subcategory level, then transactions. */}
+      {drillCategory && data.drilldown?.expenseSubcategories?.[drillCategory] && (
+        <BreakdownTable
+          title={`Subcategories of ${drillCategory} (click a subcategory) — unclassified = no subcategory`}
+          rows={data.drilldown.expenseSubcategories[drillCategory]}
+          onPick={() => undefined}
+        />)}
+      {drillSource && data.drilldown?.incomeSubcategories?.[drillSource] && (
+        <BreakdownTable
+          title={`Subcategories of ${drillSource} (click a subcategory) — unclassified = no subcategory`}
+          rows={data.drilldown.incomeSubcategories[drillSource]}
+          onPick={() => undefined}
+        />)}
+      {(drillCategory || drillSource) && <Typography variant="caption" color="text.secondary">
+        Open the {drillCategory ? 'Expenses' : 'Income'} page and filter by {drillCategory || drillSource} to see individual transactions.
+      </Typography>}
+
+      {/* Phase 4.3 comparison vs previous equal window. */}
+      {data.comparison && <section className="ledger-panel">
+        <h2>Compared with previous period ({data.comparison.previousStart} → {data.comparison.previousEndExclusive})</h2>
+        {data.comparison.unequal && <Alert severity="info" sx={{ mb: 1 }}>
+          Completeness differs between the two windows — deltas compare a finished window with a partial one.
+        </Alert>}
+        <Typography variant="body2">
+          Income {money.format(data.comparison.previousTotals.income)} → {money.format(data.totals.income)} (Δ {money.format(data.comparison.deltas.income)}) ·
+          Expenses {money.format(data.comparison.previousTotals.expenses)} → {money.format(data.totals.expenses)} (Δ {money.format(data.comparison.deltas.expenses)}) ·
+          Net Δ {money.format(data.comparison.deltas.net)}
+        </Typography>
+        <Table size="small">
+          <TableHead><TableRow><TableCell>Category</TableCell><TableCell align="right">Previous</TableCell><TableCell align="right">Current</TableCell><TableCell align="right">Δ</TableCell></TableRow></TableHead>
+          <TableBody>
+            {data.comparison.categoryDeltas.map(row => <TableRow key={row.label}>
+              <TableCell>{row.label}</TableCell>
+              <TableCell align="right">{money.format(row.previous)}</TableCell>
+              <TableCell align="right">{money.format(row.current)}</TableCell>
+              <TableCell align="right">{money.format(row.delta)}</TableCell>
+            </TableRow>)}
+          </TableBody>
+        </Table>
+      </section>}
+
+      {!hiddenWidgets.has('patterns') && <section className="ledger-panel">
         <h2>Patterns</h2>
         <Stack spacing={1}>
           <Typography variant="body2">
@@ -146,10 +231,10 @@ export default function Analytics() {
             Essential {money.format(data.essentialTotal)} · Optional {money.format(data.optionalTotal)}
           </Typography>
         </Stack>
-      </section>
+      </section>}
 
       <div className="ledger-columns">
-        <section className="ledger-panel">
+        {!hiddenWidgets.has('wallets') && <section className="ledger-panel">
           <h2>Wallets</h2>
           {!data.wallets.length && <EmptyState message="No accounts yet." />}
           {data.wallets.map(wallet => <div className="ledger-row" key={wallet.id}>
@@ -159,8 +244,8 @@ export default function Analytics() {
           {data.reservedBalance !== null && <Typography variant="body2" sx={{ mt: 1 }}>
             Reserved in pockets: {money.format(data.reservedBalance)}
           </Typography>}
-        </section>
-        <section className="ledger-panel">
+        </section>}
+        {!hiddenWidgets.has('debt') && <section className="ledger-panel">
           <h2>Debt</h2>
           <Typography variant="body2">
             Card outstanding {money.format(data.totalCardOutstanding)} of {money.format(data.totalCreditLimit)} limit ·
@@ -174,10 +259,10 @@ export default function Analytics() {
             <span><strong>{loan.name}</strong><small>{loan.direction} · repaid principal {money.format(loan.repaidPrincipal)}</small></span>
             <strong>{money.format(loan.outstandingPrincipal)}</strong>
           </div>)}
-        </section>
+        </section>}
       </div>
 
-      {data.goals !== null && <section className="ledger-panel">
+      {!hiddenWidgets.has('goals') && data.goals !== null && <section className="ledger-panel">
         <h2>Saving goals</h2>
         <Typography variant="body2" sx={{ mb: 1 }}>Contributions approved in this period: {money.format(data.savingsContributions ?? 0)}</Typography>
         {!data.goals.length && <EmptyState message="No saving goals yet." />}

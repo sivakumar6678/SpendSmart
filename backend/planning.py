@@ -16,7 +16,7 @@ from datetime import date
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from accounts import owned_account_id
+from accounts import PocketCapacityError, assert_pocket_capacity, owned_account_id
 from entry_changes import record_change, snapshot
 from extensions import db
 from models import (Account, CreditCard, Income, Loan, PlannedExpense,
@@ -59,6 +59,14 @@ def save_planned(plan_id):
         plan = PlannedExpense.query.filter_by(id=plan_id, user_id=user_id).first_or_404()
         if plan.status != 'planned':
             return jsonify(error='Only planned expenses still awaiting confirmation can be edited.'), 409
+    # AUDIT-R1: edits serialize on the user row and re-check status
+    # under the lock so a racing confirm/cancel cannot be overwritten.
+    User.query.filter_by(id=user_id).with_for_update().first()
+    if plan_id is not None:
+        plan = PlannedExpense.query.filter_by(id=plan_id, user_id=user_id).with_for_update().first_or_404()
+        if plan.status != 'planned':
+            db.session.rollback()
+            return jsonify(error='Only planned expenses still awaiting confirmation can be edited.'), 409
     data = request.get_json()
     if not isinstance(data, dict):
         return jsonify(error='Expected a planned-expense object'), 400
@@ -79,6 +87,7 @@ def save_planned(plan_id):
         if not isinstance(notes, str) or len(notes) > 255:
             raise ValueError('Notes must be at most 255 characters')
     except (TypeError, ValueError) as error:
+        db.session.rollback()
         return jsonify(error=str(error)), 400
     if plan is None:
         plan = PlannedExpense(user_id=user_id)
@@ -114,6 +123,13 @@ def confirm_planned(plan_id):
     db.session.flush()
     record_change(user_id, 'expense', expense.id, 'create', None,
                   snapshot(expense, 'expense'))
+    # AUDIT-R1: confirming materializes a real expense — pockets must
+    # still fit. The plan stays 'planned' on rejection (rollback).
+    try:
+        assert_pocket_capacity(user_id, plan.account_id, plan.planned_date)
+    except PocketCapacityError as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 409
     plan.status = 'confirmed'
     plan.transaction_id = expense.id
     db.session.commit()
@@ -128,6 +144,13 @@ def cancel_planned(plan_id):
     if plan is None:
         return jsonify(error='Planned expense not found'), 404
     if plan.status != 'planned':
+        return jsonify(error='This planned expense has already been processed.'), 409
+    # AUDIT-R1: lock the user row (standard order), then re-read the
+    # plan under lock — a racing confirm must win exactly once.
+    User.query.filter_by(id=user_id).with_for_update().first()
+    plan = PlannedExpense.query.filter_by(id=plan_id, user_id=user_id).with_for_update().first()
+    if plan is None or plan.status != 'planned':
+        db.session.rollback()
         return jsonify(error='This planned expense has already been processed.'), 409
     plan.status = 'cancelled'
     db.session.commit()
@@ -161,7 +184,14 @@ def _valid_month_year():
 @planning_bp.get('/calendar')
 @jwt_required()
 def financial_calendar():
-    """Month view of commitments. Read-only: creates/advances nothing."""
+    """Month view of commitments. Read-only: creates/advances nothing.
+
+    Phase 3 remainder (user decision 2026-12-12): identity dedup —
+    expanded schedule occurrences are suppressed on due dates whose
+    occurrence already materialized an entry (AUDIT-R2 linkage);
+    totals split into expectedIn/expectedOut (goal deadlines listed
+    but excluded from both — targets, not commitments); expansion is
+    flagged truncated instead of silently omitting events."""
     user_id = get_jwt_identity()
     month, year = _valid_month_year()
     if month is None:
@@ -169,52 +199,77 @@ def financial_calendar():
     start = date(year, month, 1)
     end = date(year + (month == 12), month % 12 + 1, 1)
     events = []
+    truncated = False
+    expected_in = ZERO_MONEY
+    expected_out = ZERO_MONEY
 
-    def add(event_date, kind, title, amount, ref_id=None):
+    def add(event_date, kind, title, amount, ref_id=None, direction=None):
+        nonlocal expected_in, expected_out
         if start <= event_date < end:
             events.append(dict(date=event_date.isoformat(), kind=kind, title=title,
                                amount=amount, refId=ref_id))
+            if amount is not None:
+                if direction == 'in':
+                    expected_in += amount
+                elif direction == 'out':
+                    expected_out += amount
+
+    # Materialized occurrence due-dates per schedule (dedup identity).
+    from models import ScheduleOccurrence
+    materialized = {}
+    for occ in (ScheduleOccurrence.query
+                .join(Schedule, Schedule.id == ScheduleOccurrence.schedule_id)
+                .filter(Schedule.user_id == user_id,
+                        ScheduleOccurrence.entry_id.isnot(None),
+                        ScheduleOccurrence.due_date >= start,
+                        ScheduleOccurrence.due_date < end).all()):
+        materialized.setdefault(occ.schedule_id, set()).add(occ.due_date)
 
     # Recurring schedules: expand occurrences read-only over this month
     # (advance a cursor; never mutate next_due or create entries here).
     for item in Schedule.query.filter_by(user_id=user_id, active=True).all():
         cursor = item.next_due
         guard = 0
+        done = materialized.get(item.id, set())
         while cursor < end and guard < AUTOMATIC_CATCHUP_LIMIT * 4:
-            add(cursor, item.kind, item.title, item.amount, item.id)
+            if cursor not in done:
+                add(cursor, item.kind, item.title, item.amount, item.id,
+                    'in' if item.kind == 'income' else 'out')
             try:
                 cursor = next_date(cursor, item.frequency, item.anchor_date)
             except (OverflowError, ValueError):
                 break
             guard += 1
+        if cursor < end and guard >= AUTOMATIC_CATCHUP_LIMIT * 4:
+            truncated = True
 
-    # Loans: next EMI/due date within the month.
+    # Loans: next EMI/due date within the month (borrowed = outflow,
+    # lent = inflow; principal repayment vs receipt stays out of totals
+    # beyond the expected EMI amount shown).
     for loan in Loan.query.filter_by(user_id=user_id).all():
         if loan.next_due:
-            add(loan.next_due, 'loan', loan.name, loan.expected_emi, loan.id)
+            add(loan.next_due, 'loan', loan.name, loan.expected_emi, loan.id,
+                'out' if loan.direction == 'borrowed' else 'in')
 
-    # Credit cards: due day each month.
+    # Credit cards: due day each month (amount unknown until statement).
     last_day = monthrange(year, month)[1]
     for card in CreditCard.query.filter_by(user_id=user_id).all():
         add(date(year, month, min(card.due_day, last_day)), 'card_due',
             f'{card.name} due', None, card.id)
 
-    # Saving goals: deadlines.
+    # Saving goals: deadlines (listed, excluded from totals).
     for goal in SavingGoal.query.filter_by(user_id=user_id).all():
         add(goal.target_date, 'goal', goal.title,
             goal.target_amount - goal.current_amount, goal.id)
 
-    # Planned expenses still awaiting confirmation.
+    # Planned expenses still awaiting confirmation (outflow).
     for plan in PlannedExpense.query.filter_by(user_id=user_id, status='planned').all():
-        add(plan.planned_date, 'planned', plan.title, plan.amount, plan.id)
-
-    # Account names for savings-contribution context are unnecessary here;
-    # accounts themselves are fetched by the Accounts page.
+        add(plan.planned_date, 'planned', plan.title, plan.amount, plan.id, 'out')
 
     events.sort(key=lambda e: (e['date'], e['kind'], e['title']))
     by_day = {}
     for event in events:
         by_day.setdefault(event['date'], []).append(event)
-    month_total = sum((e['amount'] for e in events if e['amount'] is not None), ZERO_MONEY)
     return jsonify(month=month, year=year, events=events, byDay=by_day,
-                   monthTotal=month_total), 200
+                   expectedIn=expected_in, expectedOut=expected_out,
+                   truncated=truncated), 200

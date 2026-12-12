@@ -5,6 +5,9 @@ import { useSearchParams } from 'react-router-dom';
 import AdvancedFilters from '../components/Transactions/AdvancedFilters';
 import { apiService } from '../../services/api.js';
 import { formatMoney } from '../workspace/money';
+import TagInput from '../workspace/TagInput';
+import { useTaxonomy } from '../workspace/useTaxonomy';
+import { isOnline, newIdempotencyKey, queueCreate } from '../../offlineQueue';
 import { useState, useEffect } from "react";
 import {
     TextField,
@@ -49,6 +52,7 @@ const IncomeForm = ({ onSuccess }) => {
         setParams(next);
     };
 
+    const { subcategoriesOf, tags: knownTags } = useTaxonomy('income');
     const [income, setIncome] = useState({
         source: "",
         amount: "",
@@ -56,6 +60,8 @@ const IncomeForm = ({ onSuccess }) => {
         paymentMethod: "Bank Transfer",
         notes: "",
         otherSource: "",
+        subcategoryId: "",
+        tags: [],
     });
 
     const [loading, setLoading] = useState(false);
@@ -85,7 +91,21 @@ const IncomeForm = ({ onSuccess }) => {
         e.preventDefault();
         setLoading(true);
         try {
-            await apiService.income.add({ ...income, source: income.source.trim() });
+            const payload = { ...income, source: income.source.trim(), idempotencyKey: newIdempotencyKey() };
+            if (!isOnline()) {
+                // Phase 6: queue offline; SyncStatus replays with the key.
+                await queueCreate('income', payload);
+                window.dispatchEvent(new Event('spendsmart:queued'));
+                setMessage("Saved offline — it will sync when you reconnect.");
+                setSeverity("success");
+                setIncome({
+                    source: "", amount: "", date: "", paymentMethod: "Bank Transfer",
+                    notes: "", otherSource: "", subcategoryId: "", tags: [],
+                });
+                setShowForm(false);
+                return;
+            }
+            await apiService.income.add(payload);
 
             setMessage("Income added successfully!");
             setSeverity("success");
@@ -96,6 +116,8 @@ const IncomeForm = ({ onSuccess }) => {
                 paymentMethod: "Bank Transfer",
                 notes: "",
                 otherSource: "",
+                subcategoryId: "",
+                tags: [],
             });
             setShowForm(false);
             fetchUserIncome(); // Refresh local data
@@ -215,6 +237,18 @@ const IncomeForm = ({ onSuccess }) => {
                                         </Grid>
                                         <Grid item xs={12} sm={6}>
                                             <AccountSelect value={income.accountId} onChange={handleChange} />
+                                        </Grid>
+                                        <Grid item xs={12} md={6}>
+                                            <TextField select fullWidth label="Subcategory (optional)" name="subcategoryId" value={income.subcategoryId} onChange={handleChange}>
+                                                <MenuItem value="">None</MenuItem>
+                                                {subcategoriesOf(income.source).map(sub => (
+                                                    <MenuItem key={sub.id} value={sub.id}>{sub.name}</MenuItem>
+                                                ))}
+                                            </TextField>
+                                        </Grid>
+                                        <Grid item xs={12}>
+                                            <TagInput value={income.tags} allTags={knownTags}
+                                                onChange={tags => setIncome(prev => ({ ...prev, tags }))} label="Tags (optional)" />
                                         </Grid>
                                         <Grid item xs={12}>
                                             <TextField fullWidth label="Notes" name="notes" value={income.notes} onChange={handleChange} multiline rows={2} />

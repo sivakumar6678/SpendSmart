@@ -5,14 +5,17 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy import func, literal, or_, select, union_all
 from sqlalchemy.orm import aliased
 
+from accounts import INTEREST_LABEL, LOAN_METHOD
 from extensions import db
-from models import Account, AccountTransfer, Income, Transaction
+from models import (Account, AccountTransfer, Adjustment, Category, Income, IncomeTag, Loan,
+                    LoanRepayment, Tag, Transaction, TransactionTag)
 
 history_bp = Blueprint('history', __name__)
 PAGE_SIZE = 25
 
 
 def entry_rows(model, kind, label, user_id):
+    subcategory = aliased(Category)
     if model is Transaction:
         # Checkpoint 2.3: refunds surface as type 'refund' with negative
         # signed amount; ordinary expenses stay type 'expense'.
@@ -26,27 +29,89 @@ def entry_rows(model, kind, label, user_id):
             label.label('label'), signed.label('amount'), model.notes.label('notes'),
             model.payment_method.label('paymentMethod'), Account.name.label('account'),
             literal(None).label('destination'),
+            # AUDIT-R3: account kinds let the client apply the per-visit
+            # savings mask consistently (amounts/names hidden while
+            # savings are hidden this visit). NULL = unassigned entry.
+            Account.kind.label('accountKind'),
+            literal(None).label('destinationKind'),
+            model.subcategory_id.label('subcategoryId'),
+            subcategory.name.label('subcategory'),
         ).select_from(model).outerjoin(
             Account, (Account.id == model.account_id) & (Account.user_id == model.user_id)
+        ).outerjoin(
+            subcategory, (subcategory.id == model.subcategory_id)
+            & (subcategory.user_id == model.user_id)
         ).where(model.user_id == user_id)
     return select(
         literal(kind).label('type'), model.id.label('id'), model.date.label('date'),
         label.label('label'), model.amount.label('amount'), model.notes.label('notes'),
         model.payment_method.label('paymentMethod'), Account.name.label('account'),
         literal(None).label('destination'),
+        Account.kind.label('accountKind'),
+        literal(None).label('destinationKind'),
+        model.subcategory_id.label('subcategoryId'),
+        subcategory.name.label('subcategory'),
     ).select_from(model).outerjoin(
         Account, (Account.id == model.account_id) & (Account.user_id == model.user_id)
+    ).outerjoin(
+        subcategory, (subcategory.id == model.subcategory_id)
+        & (subcategory.user_id == model.user_id)
     ).where(model.user_id == user_id)
+
+
+def interest_rows(user_id):
+    """AUDIT-R1: derived loan-interest rows for the combined feed.
+
+    Only the interest portion surfaces (principal never appears as
+    income/expense). Paid interest is type 'interest_paid' (label =
+    loan name); received interest is type 'interest_received'. The
+    account column shows the repayment's account name."""
+    from sqlalchemy import case as _case
+    row_type = _case((Loan.direction == 'lent', literal('interest_received')),
+                     else_=literal('interest_paid'))
+    return select(
+        row_type.label('type'), LoanRepayment.id.label('id'), LoanRepayment.date.label('date'),
+        Loan.name.label('label'), LoanRepayment.interest_amount.label('amount'),
+        literal(None).label('notes'), literal(LOAN_METHOD).label('paymentMethod'),
+        Account.name.label('account'), literal(None).label('destination'),
+        Account.kind.label('accountKind'),
+        literal(None).label('destinationKind'),
+        literal(None).label('subcategoryId'),
+        literal(None).label('subcategory'),
+    ).select_from(LoanRepayment).join(
+        Loan, (Loan.id == LoanRepayment.loan_id) & (Loan.user_id == LoanRepayment.user_id)
+    ).outerjoin(
+        Account, (Account.id == LoanRepayment.account_id) & (Account.user_id == LoanRepayment.user_id)
+    ).where((LoanRepayment.user_id == user_id) & (LoanRepayment.interest_amount > 0))
+
+
+def adjustment_rows(user_id):
+    """Phase 2.3 remainder: signed balance-only corrections surface as
+    type 'adjustment' (label 'Adjustment', signed amount)."""
+    return select(
+        literal('adjustment').label('type'), Adjustment.id.label('id'),
+        Adjustment.date.label('date'), literal('Adjustment').label('label'),
+        Adjustment.amount.label('amount'), Adjustment.notes.label('notes'),
+        literal(None).label('paymentMethod'), Account.name.label('account'),
+        literal(None).label('destination'),
+        Account.kind.label('accountKind'), literal(None).label('destinationKind'),
+        literal(None).label('subcategoryId'), literal(None).label('subcategory'),
+    ).select_from(Adjustment).outerjoin(
+        Account, (Account.id == Adjustment.account_id) & (Account.user_id == Adjustment.user_id)
+    ).where(Adjustment.user_id == user_id)
 
 
 def transfer_rows(user_id):
     source = aliased(Account)
     destination = aliased(Account)
     return select(
-        literal('transfer').label('type'), AccountTransfer.id, AccountTransfer.date,
-        literal('Transfer').label('label'), AccountTransfer.amount,
+        literal('transfer').label('type'), AccountTransfer.id.label('id'),
+        AccountTransfer.date.label('date'),
+        literal('Transfer').label('label'), AccountTransfer.amount.label('amount'),
         literal(None).label('notes'), literal(None).label('paymentMethod'),
         source.name.label('account'), destination.name.label('destination'),
+        source.kind.label('accountKind'), destination.kind.label('destinationKind'),
+        literal(None).label('subcategoryId'), literal(None).label('subcategory'),
     ).select_from(AccountTransfer).join(
         source, (source.id == AccountTransfer.from_account_id) & (source.user_id == AccountTransfer.user_id)
     ).join(
@@ -68,14 +133,42 @@ def transaction_history():
             raise ValueError
     except ValueError:
         return jsonify(error='Enter a valid date range and page'), 400
-    if not 1 <= page <= 100_000 or len(term) > 100 or kind not in ('', 'income', 'expense', 'transfer', 'refund'):
+    if not 1 <= page <= 100_000 or len(term) > 100 or kind not in (
+            '', 'income', 'expense', 'transfer', 'refund', 'adjustment',
+            'interest_paid', 'interest_received'):
         return jsonify(error='Invalid transaction history filters'), 400
 
     sources = {
         'income': entry_rows(Income, 'income', Income.source, user_id),
         'expense': entry_rows(Transaction, 'expense', Transaction.category, user_id),
         'transfer': transfer_rows(user_id),
+        'interest': interest_rows(user_id),
+        'adjustment': adjustment_rows(user_id),
     }
+    # Phase 2.2: ?tag= / ?subcategory= narrow income+expense sources
+    # (exact tag match; transfers/interest have no taxonomy).
+    tag_filter = request.args.get('tag', '').strip().lower()
+    subcategory_filter = request.args.get('subcategory', '')
+    if subcategory_filter:
+        try:
+            sub_id = int(subcategory_filter)
+        except ValueError:
+            return jsonify(error='Enter a valid subcategory id'), 400
+        sources['income'] = sources['income'].where(Income.subcategory_id == sub_id)
+        sources['expense'] = sources['expense'].where(Transaction.subcategory_id == sub_id)
+        sources['transfer'] = sources['transfer'].where(literal(False))
+        sources['interest'] = sources['interest'].where(literal(False))
+        sources['adjustment'] = sources['adjustment'].where(literal(False))
+    if tag_filter:
+        tagged_income = (select(IncomeTag.income_id).join(Tag, Tag.id == IncomeTag.tag_id)
+                         .where(Tag.user_id == user_id, func.lower(Tag.name) == tag_filter))
+        tagged_expense = (select(TransactionTag.transaction_id).join(Tag, Tag.id == TransactionTag.tag_id)
+                          .where(Tag.user_id == user_id, func.lower(Tag.name) == tag_filter))
+        sources['income'] = sources['income'].where(Income.id.in_(tagged_income))
+        sources['expense'] = sources['expense'].where(Transaction.id.in_(tagged_expense))
+        sources['transfer'] = sources['transfer'].where(literal(False))
+        sources['interest'] = sources['interest'].where(literal(False))
+        sources['adjustment'] = sources['adjustment'].where(literal(False))
     if kind == 'expense':
         selected = sources['expense'].where(Transaction.refund_of.is_(None))
     elif kind == 'refund':
@@ -84,6 +177,12 @@ def transaction_history():
         selected = sources['income']
     elif kind == 'transfer':
         selected = sources['transfer']
+    elif kind == 'interest_paid':
+        selected = sources['interest'].where(Loan.direction == 'borrowed')
+    elif kind == 'interest_received':
+        selected = sources['interest'].where(Loan.direction == 'lent')
+    elif kind == 'adjustment':
+        selected = sources['adjustment']
     else:
         selected = union_all(*sources.values())
     rows = selected.subquery()

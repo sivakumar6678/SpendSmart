@@ -26,15 +26,20 @@ const SavingGoalForm = ({ open, onClose, goal = null }) => {
     target_date: goal?.target_date || defaultDate,
     priority: goal?.priority ?? 3,
     pocketId: goal?.pocket_id ?? '',
+    accountId: goal?.account_id ?? '',
     kind: goal?.kind || 'goal'
   });
   const [pockets, setPockets] = useState([]);
+  const [accounts, setAccounts] = useState([]);
   useEffect(() => {
     if (!open) return undefined;
     let active = true;
     apiService.get('/savings-pockets')
       .then(data => { if (active) setPockets(data.pockets || []); })
       .catch(() => { if (active) setPockets([]); });
+    apiService.get('/accounts')
+      .then(data => { if (active) setAccounts(data.accounts || []); })
+      .catch(() => { if (active) setAccounts([]); });
     return () => { active = false; };
   }, [open]);
   const [error, setError] = useState('');
@@ -81,8 +86,12 @@ const SavingGoalForm = ({ open, onClose, goal = null }) => {
         target_date: formData.target_date, // Already in YYYY-MM-DD format
         priority: Number(formData.priority),
         pocketId: formData.pocketId ? Number(formData.pocketId) : null,
+        accountId: formData.accountId ? Number(formData.accountId) : null,
         kind: formData.kind
       };
+      if (goalData.pocketId && goalData.accountId) {
+        throw new Error('Link either a pocket or an account, not both');
+      }
 
       if (goal) {
         // Update existing goal
@@ -193,6 +202,20 @@ const SavingGoalForm = ({ open, onClose, goal = null }) => {
           >
             <MenuItem value="">None</MenuItem>
             {pockets.map(pocket => <MenuItem key={pocket.id} value={pocket.id}>{pocket.name}</MenuItem>)}
+          </TextField>
+
+          <TextField
+            margin="normal"
+            select
+            fullWidth
+            label="Linked account (optional)"
+            name="accountId"
+            value={formData.accountId}
+            onChange={handleChange}
+            helperText="Alternative to a pocket: contributions are checked against this account's balance."
+          >
+            <MenuItem value="">None</MenuItem>
+            {accounts.map(account => <MenuItem key={account.id} value={account.id}>{account.name}</MenuItem>)}
           </TextField>
 
           {error && (

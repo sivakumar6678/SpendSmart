@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, MenuItem, TextField } from '@mui/material';
-import { ArrowDownward, ArrowUpward, Replay, Search, SwapHoriz, Undo } from '@mui/icons-material';
+import { Adjust, ArrowDownward, ArrowUpward, Replay, Search, SwapHoriz, Undo } from '@mui/icons-material';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { money } from './ledger';
+import { SAVINGS_MASK, useSavingsVisibility } from './useSavingsVisibility';
 import LoadingIndicator from '../components/common/LoadingIndicator';
 import EmptyState from '../components/common/EmptyState';
 
@@ -12,9 +13,15 @@ const types = {
   expense: { label: 'Expense', Icon: ArrowUpward, route: 'expenses', sign: '−' },
   refund: { label: 'Refund', Icon: Replay, route: 'expenses', sign: '' },
   transfer: { label: 'Transfer', Icon: SwapHoriz, sign: '' },
+  adjustment: { label: 'Adjustment', Icon: Adjust, sign: '' },
+  interest_paid: { label: 'Interest paid', Icon: ArrowUpward, sign: '−' },
+  interest_received: { label: 'Interest received', Icon: ArrowDownward, sign: '+' },
 };
 
 export default function History() {
+  // AUDIT-R3: savings-linked rows masked until explicitly revealed
+  // this visit (same per-visit rule as Accounts).
+  const { showSavings, setShowSavings, masked } = useSavingsVisibility();
   const [params, setParams] = useSearchParams();
   const key = params.toString();
   const [result, setResult] = useState(null);
@@ -31,7 +38,7 @@ export default function History() {
   const search = event => {
     event.preventDefault();
     const filters = new URLSearchParams(new FormData(event.currentTarget));
-    for (const field of ['q', 'type', 'start', 'end']) {
+    for (const field of ['q', 'type', 'start', 'end', 'tag']) {
       if (!filters.get(field)?.trim()) filters.delete(field);
     }
     setParams(filters);
@@ -81,6 +88,11 @@ export default function History() {
   return <>
     <header className="ledger-heading">
       <div><h1>Transaction history</h1><p>Find income, expenses and transfers in one place.</p></div>
+      <div className="ledger-controls">
+        <Button size="small" onClick={() => setShowSavings(value => !value)}>
+          {showSavings ? 'Hide savings' : 'Show savings balances'}
+        </Button>
+      </div>
     </header>
     <section className="ledger-panel ledger-history-filters">
       <form key={key} className="ledger-controls" aria-label="Filter transactions" onSubmit={search}>
@@ -91,6 +103,8 @@ export default function History() {
         </TextField>
         <TextField label="From" name="start" size="small" type="date" defaultValue={params.get('start') || ''} InputLabelProps={{ shrink: true }} />
         <TextField label="To" name="end" size="small" type="date" defaultValue={params.get('end') || ''} InputLabelProps={{ shrink: true }} />
+        {/* Phase 2.2: exact tag filter (income/expense rows only). */}
+        <TextField label="Tag" name="tag" size="small" defaultValue={params.get('tag') || ''} inputProps={{ maxLength: 50 }} />
         <Button variant="contained" type="submit" startIcon={<Search />}>Search</Button>
         {key && <Button onClick={() => setParams({})}>Clear</Button>}
       </form>
@@ -102,13 +116,17 @@ export default function History() {
         {!data.items.length && <EmptyState message="No matching transactions." />}
         {data.items.map(row => {
           const { label, Icon, route, sign } = types[row.type];
+          const hide = masked(row);
+          const accountText = hide
+            ? (row.destination ? `${SAVINGS_MASK} → ${SAVINGS_MASK}` : SAVINGS_MASK)
+            : (row.destination ? `${row.account} → ${row.destination}` : row.label);
           const content = <>
             <span className={`ledger-row-icon ${row.type}`}><Icon fontSize="small" /></span>
-            <span><strong>{row.destination ? `${row.account} → ${row.destination}` : row.label}</strong>
-              <small>{[row.date, label, row.paymentMethod, !row.destination && row.account].filter(Boolean).join(' · ')}</small>
-              {row.notes && <small>{row.notes}</small>}
+            <span><strong>{accountText}</strong>
+              <small>{[row.date, label, row.subcategory, row.paymentMethod, !row.destination && !hide && row.account].filter(Boolean).join(' · ')}</small>
+              {row.notes && !hide && <small>{row.notes}</small>}
             </span>
-            <strong>{sign}{money.format(row.amount)}</strong>
+            <strong>{hide ? SAVINGS_MASK : `${sign}${money.format(row.amount)}`}</strong>
           </>;
           const rowKey = `${row.type}-${row.id}`;
           return route

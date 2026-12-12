@@ -6,6 +6,9 @@ import AdvancedFilters from '../components/Transactions/AdvancedFilters';
 import { apiService } from '../../services/api.js';
 import { formatMoney } from '../workspace/money';
 import { expenseCategories, withCustomOptions } from '../utils/categoryOptions';
+import TagInput from '../workspace/TagInput';
+import { useTaxonomy } from '../workspace/useTaxonomy';
+import { isOnline, newIdempotencyKey, queueCreate } from '../../offlineQueue';
 import { useState, useEffect } from "react";
 import {
     TextField,
@@ -49,12 +52,15 @@ const ExpenseForm = ({ onSuccess }) => {
         setParams(next);
     };
 
+    const { subcategoriesOf, tags: knownTags } = useTaxonomy('expense');
     const [expense, setExpense] = useState({
         category: "",
         amount: "",
         date: "",
         paymentMethod: "Cash",
         notes: "",
+        subcategoryId: "",
+        tags: [],
     });
 
     const [loading, setLoading] = useState(false);
@@ -79,10 +85,21 @@ const ExpenseForm = ({ onSuccess }) => {
         e.preventDefault();
         setLoading(true);
         try {
-            await apiService.expense.add(expense);
+            const payload = { ...expense, idempotencyKey: newIdempotencyKey() };
+            if (!isOnline()) {
+                // Phase 6: queue offline; SyncStatus replays with the key.
+                await queueCreate('expense', payload);
+                window.dispatchEvent(new Event('spendsmart:queued'));
+                setMessage("Saved offline — it will sync when you reconnect.");
+                setSeverity("success");
+                setExpense({ category: "", amount: "", date: "", paymentMethod: "Cash", notes: "", subcategoryId: "", tags: [] });
+                setShowForm(false);
+                return;
+            }
+            await apiService.expense.add(payload);
             setMessage("Expense added successfully!");
             setSeverity("success");
-            setExpense({ category: "", amount: "", date: "", paymentMethod: "Cash", notes: "" });
+            setExpense({ category: "", amount: "", date: "", paymentMethod: "Cash", notes: "", subcategoryId: "", tags: [] });
             setShowForm(false);
             fetchUserExpenses();
             if (onSuccess) onSuccess();
@@ -182,11 +199,23 @@ const ExpenseForm = ({ onSuccess }) => {
                                 <Box component="form" onSubmit={handleSubmit} sx={{ mb: 4, p: 2, bgcolor: 'background.default', borderRadius: 2 }}>
                                     <Grid container spacing={2}>
                                         <Grid item xs={12} md={6}>
-                                            <TextField select fullWidth label="Category" name="category" value={expense.category} onChange={handleChange} required>
+                                            <TextField select fullWidth label="Category" name="category" value={expense.category} onChange={e => { handleChange(e); setExpense(prev => ({ ...prev, subcategoryId: "" })); }} required>
                                                 {withCustomOptions(expenseCategories, expense.category).map(opt => (
                                                     <MenuItem key={opt} value={opt}>{opt}</MenuItem>
                                                 ))}
                                             </TextField>
+                                        </Grid>
+                                        <Grid item xs={12} md={6}>
+                                            <TextField select fullWidth label="Subcategory (optional)" name="subcategoryId" value={expense.subcategoryId} onChange={handleChange}>
+                                                <MenuItem value="">None</MenuItem>
+                                                {subcategoriesOf(expense.category).map(sub => (
+                                                    <MenuItem key={sub.id} value={sub.id}>{sub.name}</MenuItem>
+                                                ))}
+                                            </TextField>
+                                        </Grid>
+                                        <Grid item xs={12}>
+                                            <TagInput value={expense.tags} allTags={knownTags}
+                                                onChange={tags => setExpense(prev => ({ ...prev, tags }))} label="Tags (optional)" />
                                         </Grid>
                                         <Grid item xs={12} md={6}>
                                             <TextField fullWidth label="Amount" name="amount" type="number" inputProps={{ min: '0.01', step: '0.01' }} value={expense.amount} onChange={handleChange} required InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }} />

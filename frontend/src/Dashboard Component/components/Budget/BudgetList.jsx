@@ -22,7 +22,7 @@ import {
 } from '@mui/material';
 import { Edit as EditIcon, Delete as DeleteIcon, Add as AddIcon } from '@mui/icons-material';
 import { useAppContext } from '../../context/dashboardContext';
-import { formatMoney, moneyValue } from '../../workspace/money';
+import { formatMoney, toMinorUnits } from '../../workspace/money';
 import BudgetForm from './BudgetForm';
 import DeleteConfirmDialog from '../common/DeleteConfirmDialog';
 
@@ -195,10 +195,14 @@ const BudgetList = () => {
             <TableBody>
               {filteredBudgets.map((budget) => {
                 const analysis = getBudgetAnalysis(budget.category);
-                const spent = moneyValue(analysis?.spent ?? 0);
-                const carried = moneyValue(budget.carriedFromPrevious ?? analysis?.carriedFromPrevious ?? 0);
-                const effective = moneyValue(budget.effectiveAmount ?? analysis?.effectiveLimit ?? budget.amount);
-                const remaining = moneyValue(analysis?.remaining ?? effective);
+                // AUDIT-R2: keep exact decimal strings for display;
+                // comparisons run on integer minor units.
+                const spent = analysis?.spent ?? '0.00';
+                const carried = budget.carriedFromPrevious ?? analysis?.carriedFromPrevious ?? '0.00';
+                const effective = budget.effectiveAmount ?? analysis?.effectiveLimit ?? budget.amount;
+                const remaining = analysis?.remaining ?? effective;
+                const hasCarried = toMinorUnits(carried) > 0n;
+                const isOver = toMinorUnits(remaining) < 0n;
                 const percentage = analysis?.percentage || 0;
                 
                 // Determine color based on percentage
@@ -208,13 +212,16 @@ const BudgetList = () => {
                 
                 return (
                   <TableRow key={budget.id}>
-                    <TableCell>{budget.category || 'Total Budget'}{carried > 0 ? ` (incl. ${formatMoney(carried)} carried)` : ''}</TableCell>
-                    <TableCell align="right">{formatMoney(budget.amount)}{carried > 0 ? <Typography variant="caption" display="block" color="text.secondary">+ {formatMoney(carried)} carried = {formatMoney(effective)}</Typography> : null}</TableCell>
+                    <TableCell>{budget.category || 'Total Budget'}
+                      {budget.periodKind && budget.periodKind !== 'monthly' ? ` · ${budget.periodKind === 'event' && budget.eventLabel ? budget.eventLabel : budget.periodKind}` : ''}
+                      {budget.subcategory ? ` · ${budget.subcategory}` : ''}
+                      {hasCarried ? ` (incl. ${formatMoney(carried)} carried)` : ''}</TableCell>
+                    <TableCell align="right">{formatMoney(budget.amount)}{hasCarried ? <Typography variant="caption" display="block" color="text.secondary">+ {formatMoney(carried)} carried = {formatMoney(effective)}</Typography> : null}</TableCell>
                     <TableCell align="right">{formatMoney(spent)}</TableCell>
                     <TableCell align="right">
-                      <Typography 
-                        color={remaining < 0 ? 'error' : 'inherit'}
-                        fontWeight={remaining < 0 ? 'bold' : 'normal'}
+                      <Typography
+                        color={isOver ? 'error' : 'inherit'}
+                        fontWeight={isOver ? 'bold' : 'normal'}
                       >
                         {formatMoney(remaining)}
                       </Typography>

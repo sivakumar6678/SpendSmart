@@ -26,6 +26,7 @@ const FinancialInsights = lazy(() => import('./components/Insights/FinancialInsi
 import NotificationCenter from './components/Notifications/NotificationCenter';
 import Overview from './workspace/Overview';
 import OnboardingPrompt from './workspace/OnboardingPrompt';
+import SyncStatus from './workspace/SyncStatus';
 import Accounts from './workspace/Accounts';
 import Features from './workspace/Features';
 import { readFeatures } from './workspace/featurePreferences';
@@ -103,7 +104,10 @@ function DashboardContent({ features, setFeatures }) {
         </div>
       </header>
       <main className="ledger-content">
-        {overview && <OnboardingPrompt />}
+        <SyncStatus />
+        {/* AUDIT-R3 soft gate: prompt also surfaces on entry pages
+            while the user has no account (dismissible, never blocking). */}
+        {(overview || pathname.startsWith('/dashboard/history') || pathname.startsWith('/dashboard/income') || pathname.startsWith('/dashboard/expenses')) && <OnboardingPrompt />}
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         <Suspense fallback={<LoadingIndicator label="Loading page" />}><Routes>
           <Route index element={<Overview />} />

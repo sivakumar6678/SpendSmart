@@ -3,6 +3,7 @@ import PropTypes from 'prop-types';
 import { Alert, Button, FormControlLabel, Switch } from '@mui/material';
 
 import { optionalFeatures } from './featurePreferences';
+import EcosystemSettings from './EcosystemSettings';
 
 export default function Features({ features, onChange }) {
   const [error, setError] = useState('');
@@ -24,6 +25,7 @@ export default function Features({ features, onChange }) {
       </div>)}
       <Button onClick={() => save(Object.fromEntries(Object.keys(optionalFeatures).map(key => [key, true])))}>Enable all pages</Button>
     </section>
+    <EcosystemSettings />
   </>;
 }
 Features.propTypes = { features: PropTypes.object.isRequired, onChange: PropTypes.func.isRequired };

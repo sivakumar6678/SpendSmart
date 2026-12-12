@@ -5,7 +5,8 @@ import { ArrowDownward, ArrowUpward, DownloadOutlined, East, PaymentsOutlined, W
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { localDate, money } from './ledger';
-import { moneyValue } from './money';
+import { moneyValue, toMinorUnits } from './money';
+import { SAVINGS_MASK, useSavingsVisibility } from './useSavingsVisibility';
 import CategoryCharts from './CategoryCharts';
 import NoteDeck from '../../NoteDeck';
 import LoadingIndicator from '../components/common/LoadingIndicator';
@@ -24,6 +25,8 @@ function Breakdown({ title, items, total }) {
 Breakdown.propTypes = { title: PropTypes.string.isRequired, items: PropTypes.array.isRequired, total: PropTypes.oneOfType([PropTypes.number, PropTypes.string]).isRequired };
 
 export default function Overview({ view = 'overview' }) {
+  // AUDIT-R3: savings-linked recent rows masked until revealed this visit.
+  const { showSavings, setShowSavings, masked } = useSavingsVisibility();
   const report = view === 'report';
   const showOverview = view === 'overview';
   const showCategories = view === 'categories';
@@ -63,6 +66,9 @@ export default function Overview({ view = 'overview' }) {
       ['Period', monthLabel.format(new Date(year, month - 1, 1))],
       ['Opening balance', data.openingBalance], ['Income received', data.income],
       ['Total income', data.totalIncome], ['Expenses', data.expenses], ['Net balance', data.netBalance],
+      // AUDIT-R3: the summary CSV carries period totals only (no
+      // account-linked rows); note savings are included in totals.
+      ['Note', 'Totals include savings-account activity'],
       [], ['Income source', 'Amount'], ...data.incomeSources.map(row => [row.label, row.amount]),
       [], ['Expense category', 'Amount'], ...data.categories.map(row => [row.label, row.amount]),
       [], ['Payment method', 'Amount'], ...data.paymentMethods.map(row => [row.label, row.amount]),
@@ -117,12 +123,17 @@ export default function Overview({ view = 'overview' }) {
       {showOverview && <section className="ledger-panel">
         <h2>Recent activity</h2>
         {data.recent.length === 0 && <EmptyState message="No transactions in this period." />}
-        {data.recent.map(row => <Link className="ledger-row" to={`/dashboard/${row.type === 'income' ? 'income' : 'expenses'}?entry=${row.id}`} key={`${row.type}-${row.id}`}>
-          <span className={`ledger-row-icon ${row.type}`}>{row.type === 'income' ? <ArrowUpward /> : <ArrowDownward />}</span>
-          <span><strong>{row.label}{row.type === 'refund' ? ' (refund)' : ''}</strong><small>{row.date === localDate() ? 'Today' : row.date} · {row.paymentMethod}</small></span>
-          <strong>{row.type === 'income' ? '+' : row.type === 'refund' ? '+' : '−'}{money.format(Math.abs(moneyValue(row.amount)))}</strong>
-          <East fontSize="small" />
-        </Link>)}
+        {data.recent.map(row => {
+          const minor = toMinorUnits(row.amount);
+          const hide = masked(row);
+          return <Link className="ledger-row" to={`/dashboard/${row.type === 'income' ? 'income' : 'expenses'}?entry=${row.id}`} key={`${row.type}-${row.id}`}>
+            <span className={`ledger-row-icon ${row.type}`}>{row.type === 'income' ? <ArrowUpward /> : <ArrowDownward />}</span>
+            <span><strong>{hide ? SAVINGS_MASK : `${row.label}${row.type === 'refund' ? ' (refund)' : ''}`}</strong><small>{row.date === localDate() ? 'Today' : row.date} · {row.paymentMethod}</small></span>
+            <strong>{hide ? SAVINGS_MASK : `${row.type === 'income' ? '+' : row.type === 'refund' ? '+' : '−'}${money.format(minor < 0n ? -minor : minor)}`}</strong>
+            <East fontSize="small" />
+          </Link>;
+        })}
+        <p className="ledger-muted"><Button size="small" onClick={() => setShowSavings(value => !value)}>{showSavings ? 'Hide savings' : 'Show savings balances'}</Button></p>
       </section>}
     </>}
   </>;

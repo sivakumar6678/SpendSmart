@@ -27,11 +27,16 @@ import {
 } from '@mui/icons-material';
 import { useAppContext } from '../../context/dashboardContext';
 import { formatMoney, moneyValue } from '../../workspace/money';
+import { SAVINGS_MASK, useSavingsVisibility } from '../../workspace/useSavingsVisibility';
 import SavingGoalForm from './SavingGoalForm';
 import DeleteConfirmDialog from '../common/DeleteConfirmDialog';
 
 const SavingGoalList = () => {
   const { savingGoals, deleteSavingGoal } = useAppContext();
+  // AUDIT-R3: goal amounts are savings — masked until explicitly
+  // revealed this visit (same per-visit rule as Accounts/History).
+  const { showSavings, setShowSavings } = useSavingsVisibility();
+  const amount = value => (showSavings ? formatMoney(value) : SAVINGS_MASK);
   const [openForm, setOpenForm] = useState(false);
   const [selectedGoal, setSelectedGoal] = useState(null);
   const [openDeleteDialog, setOpenDeleteDialog] = useState(false);
@@ -104,14 +109,19 @@ const SavingGoalList = () => {
         <Typography variant="h5" component="h2">
           Saving Goals
         </Typography>
-        <Button
-          variant="contained"
-          color="primary"
-          startIcon={<AddIcon />}
-          onClick={handleAddNew}
-        >
-          Add New Goal
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button size="small" onClick={() => setShowSavings(value => !value)}>
+            {showSavings ? 'Hide savings' : 'Show savings balances'}
+          </Button>
+          <Button
+            variant="contained"
+            color="primary"
+            startIcon={<AddIcon />}
+            onClick={handleAddNew}
+          >
+            Add New Goal
+          </Button>
+        </Box>
       </Box>
 
       <Paper sx={{ p: 3, mb: 3 }}>
@@ -133,9 +143,9 @@ const SavingGoalList = () => {
           <Box><Typography variant="body2" color="text.secondary">Target ({coverage.targetMonths} months)</Typography>
             <Typography variant="h6">{formatMoney(coverage.targetAmount)}</Typography></Box>
           <Box><Typography variant="body2" color="text.secondary">You currently hold</Typography>
-            <Typography variant="h6">{formatMoney(coverage.currentEmergencySavings)}</Typography>
+            <Typography variant="h6">{amount(coverage.currentEmergencySavings)}</Typography>
             <Typography variant="caption" color="text.secondary">
-              {formatMoney(coverage.goalCurrent)} in emergency goals · {formatMoney(coverage.savingsAccountBalances)} in savings accounts · {formatMoney(coverage.pocketReservedOnSavings)} pocket reserves
+              {amount(coverage.goalCurrent)} in emergency goals · {amount(coverage.savingsAccountBalances)} in savings accounts · {amount(coverage.pocketReservedOnSavings)} pocket reserves
             </Typography></Box>
           <Box><Typography variant="body2" color="text.secondary">Coverage / gap</Typography>
             <Typography variant="h6">{coverage.monthsCovered} months · gap {formatMoney(coverage.gapAmount)}</Typography></Box>
@@ -206,7 +216,7 @@ const SavingGoalList = () => {
                       {goal.kind === 'emergency_fund' && <Chip size="small" color="info" label="Emergency fund" />}
                       {goal.pocket_id && <Chip size="small" variant="outlined" label="Pocket linked" />}
                     </Box>
-                    {!goal.completed && moneyValue(goal.suggested_monthly) > 0 && (
+                    {!goal.completed && moneyValue(goal.suggested_monthly) > 0 && showSavings && (
                       <Typography variant="body2" color="text.secondary">
                         Plan: {formatMoney(goal.suggested_monthly)}/month · {goal.months_remaining} month(s) left · {formatMoney(goal.remaining_amount)} to go
                       </Typography>
@@ -235,7 +245,7 @@ const SavingGoalList = () => {
                           Saved
                         </Typography>
                         <Typography variant="body1" fontWeight="medium">
-                          {formatMoney(goal.current_amount)}
+                          {amount(goal.current_amount)}
                         </Typography>
                       </Box>
                       <Box>
@@ -243,7 +253,7 @@ const SavingGoalList = () => {
                           Target
                         </Typography>
                         <Typography variant="body1" fontWeight="medium" align="right">
-                          {formatMoney(goal.target_amount)}
+                          {amount(goal.target_amount)}
                         </Typography>
                       </Box>
                     </Box>

@@ -30,7 +30,7 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy.exc import IntegrityError
 
-from accounts import _check_pocket_capacity
+from accounts import PocketCapacityError, _check_pocket_capacity, assert_pocket_capacity
 from extensions import db
 from models import (AllocationTemplate, AllocationTemplateRule, Budget,
                     Income, IncomeAllocation, IncomeAllocationLine,
@@ -217,7 +217,7 @@ def _parse_desired_lines(user_id, data, income=None):
 def list_templates():
     user_id = get_jwt_identity()
     templates = AllocationTemplate.query.filter_by(user_id=user_id).order_by(
-        AllocationTemplate.name).all()
+        AllocationTemplate.name).limit(200).all()
     return jsonify(templates=[_template_view(t) for t in templates])
 
 
@@ -299,7 +299,9 @@ def list_allocations():
         if status not in ('draft', 'approved', 'rejected'):
             return jsonify(error='Invalid allocation status'), 400
         query = query.filter_by(status=status)
-    rows = query.order_by(IncomeAllocation.created_at.desc(), IncomeAllocation.id.desc()).all()
+    # Phase 7: bounded list (matches the platform pagination bounds).
+    rows = query.order_by(IncomeAllocation.created_at.desc(),
+                          IncomeAllocation.id.desc()).limit(200).all()
     return jsonify(allocations=[_allocation_view(a) for a in rows])
 
 
@@ -339,7 +341,13 @@ def create_allocation():
         return jsonify(error='Income not found'), 404
     try:
         User.query.filter_by(id=user_id).with_for_update().first()
+        # AUDIT-R1: re-read the income under the lock (standard order).
+        income = _owned_income(user_id, income.id)
+        if income is None:
+            db.session.rollback()
+            return jsonify(error='Income not found'), 404
         if approved_allocation_for(user_id, income.id):
+            db.session.rollback()
             return jsonify(error='This income already has an approved allocation.'), 409
         parsed = _parse_desired_lines(user_id, data, income)
         planned = _plan_lines(income, parsed)
@@ -387,6 +395,21 @@ def update_allocation(allocation_id):
         return jsonify(error='Income not found'), 404
     try:
         User.query.filter_by(id=user_id).with_for_update().first()
+        # AUDIT-R1: re-read the allocation under the lock and re-check
+        # draft status — a racing approve/reject/delete must not be
+        # overwritten by a stale edit.
+        allocation = IncomeAllocation.query.filter_by(
+            id=allocation_id, user_id=user_id).with_for_update().first()
+        if allocation is None:
+            db.session.rollback()
+            return jsonify(error='Allocation not found'), 404
+        if allocation.status != 'draft':
+            db.session.rollback()
+            return jsonify(error='Only draft allocations can be edited.'), 409
+        income = _owned_income(user_id, allocation.income_id)
+        if income is None:
+            db.session.rollback()
+            return jsonify(error='Income not found'), 404
         parsed = _parse_desired_lines(user_id, data, income)
         planned = _plan_lines(income, parsed)
         allocation.lines = []
@@ -428,7 +451,23 @@ def approve_allocation(allocation_id):
         return jsonify(error='Income not found'), 404
     try:
         User.query.filter_by(id=user_id).with_for_update().first()
+        # AUDIT-R1: re-read under the lock; re-check draft status and
+        # one-approved-per-income (defense in depth against a racing
+        # approve of a sibling draft).
+        allocation = IncomeAllocation.query.filter_by(
+            id=allocation_id, user_id=user_id).with_for_update().first()
+        if allocation is None:
+            db.session.rollback()
+            return jsonify(error='Allocation not found'), 404
+        if allocation.status != 'draft':
+            db.session.rollback()
+            return jsonify(error='Only draft allocations can be approved.'), 409
+        income = _owned_income(user_id, allocation.income_id)
+        if income is None:
+            db.session.rollback()
+            return jsonify(error='Income not found'), 404
         if approved_allocation_for(user_id, income.id):
+            db.session.rollback()
             return jsonify(error='This income already has an approved allocation.'), 409
         # Recompute against the live income amount (it may have changed
         # while the plan was a draft).
@@ -453,6 +492,10 @@ def approve_allocation(allocation_id):
                 # Checkpoint 3.3: goal contributions to a pocket-linked goal
                 # will raise that pocket's reservation — include them in
                 # the same aggregate capacity proof BEFORE applying.
+                # Phase 3 remainder: account-linked goals (no pocket) are
+                # capacity-checked against their account the same way —
+                # existing reservations + this batch must fit the balance
+                # (contributions do not raise reservations for these).
                 linked_goal = SavingGoal.query.filter_by(
                     id=plan['goalId'], user_id=user_id).first()
                 if linked_goal is not None and linked_goal.pocket_id:
@@ -460,6 +503,8 @@ def approve_allocation(allocation_id):
                         id=linked_goal.pocket_id, user_id=user_id).first()
                     if linked is not None:
                         batch_by_account[linked.account_id] += plan['amount']
+                elif linked_goal is not None and linked_goal.account_id:
+                    batch_by_account[linked_goal.account_id] += plan['amount']
         for account_id, batch_total in batch_by_account.items():
             _check_pocket_capacity(user_id, account_id, batch_total,
                                    exclude_pocket_id=None)
@@ -509,7 +554,15 @@ def approve_allocation(allocation_id):
         allocation.status = 'approved'
         allocation.approved_at = datetime.now(timezone.utc)
         db.session.flush()
+        # AUDIT-R1: capacity must still hold after every pocket/goal
+        # effect in this transaction (aggregate batch proof already
+        # ran pre-apply; this is the final flush-verified check).
+        for account_id in batch_by_account:
+            assert_pocket_capacity(user_id, account_id, income.date)
         db.session.commit()
+    except PocketCapacityError as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 409
     except ValueError as error:
         db.session.rollback()
         return jsonify(error=str(error)), 400
@@ -528,6 +581,13 @@ def reject_allocation(allocation_id):
         return jsonify(error='Allocation not found'), 404
     if allocation.status != 'draft':
         return jsonify(error='Only draft allocations can be rejected.'), 409
+    # AUDIT-R1: standard lock order + status re-check under lock.
+    User.query.filter_by(id=user_id).with_for_update().first()
+    allocation = IncomeAllocation.query.filter_by(
+        id=allocation_id, user_id=user_id).with_for_update().first()
+    if allocation is None or allocation.status != 'draft':
+        db.session.rollback()
+        return jsonify(error='Only draft allocations can be rejected.'), 409
     allocation.status = 'rejected'
     db.session.commit()
     return jsonify(_allocation_view(allocation)), 200
@@ -541,6 +601,14 @@ def delete_allocation(allocation_id):
     if allocation is None:
         return jsonify(error='Allocation not found'), 404
     if allocation.status == 'approved':
+        return jsonify(error='Approved allocations are permanent records and cannot be deleted.'), 409
+    # AUDIT-R1: standard lock order + re-check under lock so a racing
+    # approve cannot be deleted out from under its applied effects.
+    User.query.filter_by(id=user_id).with_for_update().first()
+    allocation = IncomeAllocation.query.filter_by(
+        id=allocation_id, user_id=user_id).with_for_update().first()
+    if allocation is None or allocation.status == 'approved':
+        db.session.rollback()
         return jsonify(error='Approved allocations are permanent records and cannot be deleted.'), 409
     db.session.delete(allocation)
     db.session.commit()

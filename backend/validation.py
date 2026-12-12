@@ -20,6 +20,10 @@ def register_validation(app):
                 continue
             value = data[name]
             allow_empty = empty or (name == 'category' and 'budget' in request.endpoint)
+            # JSON null on a budget category means "total budget" (the
+            # route normalizes it to ''); accept it like an empty string.
+            if value is None and allow_empty:
+                continue
             if not isinstance(value, str) or len(value) > limit or (not allow_empty and not value.strip()):
                 return jsonify(error=f'Enter valid {name} text (maximum {limit} characters)'), 400
         for name in ('date', 'target_date'):
