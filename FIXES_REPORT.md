@@ -1,3 +1,5 @@
+> Current audit (2026-12-12): [development handover](docs/DEVELOPMENT_HANDOVER.md), [verified progress](docs/PROGRESS.md), [test evidence](docs/TEST_REPORT.md). Older status statements below are historical and do not certify current completion.
+
 # SpendSmart fixes report
 
 The changes are on the local `audit/stabilization` branch in the EMS copy. The original checkout was used as a read-only baseline. Nothing was pushed.

@@ -105,7 +105,7 @@ export default function Accounts() {
     }
   };
   const accountName = id => data.accounts.find(account => account.id === id)?.name;
-  const hasSavings = Boolean(data?.accounts?.some(account => account.kind === 'savings'));
+  const hasSavings = Boolean(data?.accounts?.length || data?.pockets?.length);
   const savingsHidden = account => account.kind === 'savings' && !showSavings;
   const visibleAccounts = data ? data.accounts.filter(account => showSavings || !savingsHidden(account)) : [];
   const isSavingsTransfer = transfer => {
@@ -123,7 +123,7 @@ export default function Accounts() {
     {data && <>
       <div className="ledger-metrics">
         <article className="ledger-panel ledger-balance"><WalletOutlined /><h2>Available balance</h2><strong>{money.format(data.availableBalance)}</strong><p>Excludes savings accounts and pocket reservations</p></article>
-        <article className="ledger-panel"><h2>Reserved in pockets</h2><strong>{money.format(data.reservedBalance)}</strong><p>Virtual reservations; money stays in its account</p></article>
+        <article className="ledger-panel"><h2>Reserved in pockets</h2><strong>{showSavings ? money.format(data.reservedBalance) : '••••••'}</strong><p>Virtual reservations; money stays in its account</p></article>
         <article className="ledger-panel"><h2>Full balance</h2>
           {showSavings
             ? <><strong>{money.format(data.fullBalance)}</strong><p>Includes savings</p></>
@@ -136,7 +136,7 @@ export default function Accounts() {
         <section className="ledger-panel"><h2>Your accounts</h2>
           {!data.accounts.length && <EmptyState message="Add an account to start tracking its balance." />}
           {visibleAccounts.map(account => <div className="ledger-row" key={account.id}>
-            <WalletOutlined /><span><strong>{account.name}</strong><small>{kinds[account.kind]}{moneyValue(account.reservedBalance) > 0 ? ` · ${money.format(account.reservedBalance)} reserved` : ''}</small></span><strong>{money.format(account.balance)}</strong>
+            <WalletOutlined /><span><strong>{account.name}</strong><small>{kinds[account.kind]}{showSavings && moneyValue(account.reservedBalance) > 0 ? ` · ${money.format(account.reservedBalance)} reserved` : ''}</small></span><strong>{money.format(showSavings ? account.balance : account.availableAccountBalance)}</strong>
             <Button size="small" onClick={() => { setMessage(''); setForm(account); setMode('account'); }}>Edit</Button>
           </div>)}
           {hasSavings && !showSavings && <EmptyState
@@ -150,7 +150,7 @@ export default function Accounts() {
           <p>Reserve part of an account for a purpose without moving money. Reserved amounts reduce available balance only.</p>
           {!data.pockets?.length && <EmptyState message="No pockets yet. Add one to earmark part of an account." />}
           {data.pockets?.map(pocket => <div className="ledger-row" key={pocket.id}>
-            <SwapHoriz /><span><strong>{pocket.name}</strong><small>{accountName(pocket.accountId)} · reserved {money.format(pocket.reservedAmount)}</small></span>
+            <SwapHoriz /><span><strong>{pocket.name}</strong><small>{accountName(pocket.accountId)} · reserved {showSavings ? money.format(pocket.reservedAmount) : '••••••'}</small></span>
             <Button size="small" onClick={() => { setMessage(''); setForm(pocket); setMode('pocket'); }}>Edit</Button>
             <Button size="small" onClick={() => { setMessage(''); setForm(pocket); setMode('pocket-delete'); }}>Delete</Button>
           </div>)}

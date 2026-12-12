@@ -189,7 +189,7 @@ const ExpenseForm = ({ onSuccess }) => {
                                             </TextField>
                                         </Grid>
                                         <Grid item xs={12} md={6}>
-                                            <TextField fullWidth label="Amount" name="amount" type="number" value={expense.amount} onChange={handleChange} required InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }} />
+                                            <TextField fullWidth label="Amount" name="amount" type="number" inputProps={{ min: '0.01', step: '0.01' }} value={expense.amount} onChange={handleChange} required InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }} />
                                         </Grid>
                                         <Grid item xs={12} md={6}>
                                             <TextField fullWidth label="Date" name="date" type="date" value={expense.date} onChange={handleChange} required InputLabelProps={{ shrink: true }} />

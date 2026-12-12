@@ -6,7 +6,7 @@ def register_validation(app):
               'paymentMethod': (50, False), 'payment_method': (50, False),
               'notes': (255, True), 'otherSource': (100, True)}
     endpoints = {'api.add_income', 'api.add_expense', 'api.update_income', 'api.update_transaction',
-                 'api.add_budget', 'api.update_budget', 'api.add_saving_goal', 'api.update_saving_goal'}
+                 'accounts.charge_card', 'api.refund_transaction', 'api.add_budget', 'api.update_budget', 'api.add_saving_goal', 'api.update_saving_goal'}
 
     @app.before_request
     def validate_text_fields():

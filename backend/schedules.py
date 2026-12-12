@@ -89,19 +89,25 @@ def _process_automatic(user_id):
 @jwt_required()
 def list_schedules():
     user_id = get_jwt_identity()
-    # Automatic schedules materialize their due occurrences on load;
-    # confirm/reminder schedules never create entries here.
-    try:
-        if _process_automatic(user_id):
-            db.session.commit()
-    except IntegrityError:
-        db.session.rollback()
     items = Schedule.query.filter_by(user_id=user_id).order_by(Schedule.next_due, Schedule.id).all()
     today = date.today()
     reminders = [item.id for item in items
                  if item.mode == 'reminder' and item.active and item.next_due <= today]
     return jsonify(schedules=[serialize(item) for item in items], today=today.isoformat(),
                    reminderScheduleIds=reminders)
+
+
+@schedules_bp.post('/schedules/process-due')
+@jwt_required()
+def process_due():
+    # Financial writes must be CSRF-protected; GET remains read-only.
+    try:
+        processed = _process_automatic(get_jwt_identity())
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify(error='Schedules changed. Refresh and retry.'), 409
+    return jsonify(processed=processed)
 
 
 @schedules_bp.post('/schedules')

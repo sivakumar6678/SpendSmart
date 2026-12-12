@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, Switch, TextField } from '@mui/material';
 import { apiService } from '../../services/api';
 import { useAppContext } from '../context/dashboardContext';
@@ -9,6 +9,8 @@ import EmptyState from '../components/common/EmptyState';
 
 export default function Schedules() {
   const { refreshData } = useAppContext();
+  const refreshRef = useRef(refreshData);
+  refreshRef.current = refreshData;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState(null);
@@ -16,7 +18,11 @@ export default function Schedules() {
   const [pending, setPending] = useState(false);
   const [subscriptionsOnly, setSubscriptionsOnly] = useState(false);
   const load = useCallback(async () => {
-    try { setData(await apiService.get('/schedules')); }
+    try {
+      const result = await apiService.post('/schedules/process-due', {});
+      setData(await apiService.get('/schedules'));
+      if (result.processed) await refreshRef.current();
+    }
     catch (error) { setError(error.message); }
   }, []);
   useEffect(() => { load(); }, [load]);

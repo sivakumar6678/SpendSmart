@@ -109,7 +109,7 @@ def get_analytics():
     include_savings = request.args.get('includeSavings', '0') == '1'
     try:
         preset, start, end, _meta = _resolve_period()
-    except ValueError as error:
+    except (ValueError, OverflowError) as error:
         return jsonify(error=str(error)), 400
 
     today = datetime.now().date()

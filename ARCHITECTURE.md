@@ -1,3 +1,5 @@
+> Current audit (2026-12-12): [development handover](docs/DEVELOPMENT_HANDOVER.md), [verified progress](docs/PROGRESS.md), [test evidence](docs/TEST_REPORT.md). Older status statements below are historical and do not certify current completion.
+
 # SpendSmart architecture
 
 | Layer | Implementation |
@@ -7,13 +9,13 @@
 | API | Flask mounts the SpendSmart blueprint under `/api`. CRUD and filtered reads verify JWTs and scope records to the authenticated user. |
 | Authentication | Flask-Bcrypt verifies passwords. JWTs last one hour and are invalid after a password change. Optional email recovery uses existing token storage, hashed codes and STARTTLS SMTP. |
 | Storage | MySQL is the target database. SQLAlchemy models and Flask-Migrate handle schema changes. The automated suite uses isolated SQLite databases. |
-| Money | Validation and service calculations use Decimal. MySQL uses `DECIMAL(18,2)`. Amounts are rendered as JSON numbers at the API boundary for existing charts and clients. SQLite has different numeric semantics and is for local verification only. |
+| Money | Validation and service calculations use Decimal. MySQL uses `DECIMAL(18,2)`. Amounts cross the API as exact two-decimal strings; frontend Number conversions remain an open precision defect. SQLite has different numeric semantics and is for local verification only. |
 | Derived features | Read-only GET endpoints serve budget and achievement data. Explicit POST refreshes can create events. On MySQL they take an account row lock during deduplication. |
 | Uploads | Flask stores image files under its local static directory. A multi-instance deployment needs a persistent shared volume or compatible storage, plus an access-control decision for profile images. |
 
 ## Schema lifecycle
 
-The migration chain ends at `c3201d98a412`. It converts monetary columns to fixed scale without creating or dropping user records. Upgrading an existing database rounds legacy values to the database's two-decimal behavior. Downgrading restores the prior column type but cannot recover precision already lost to a scale conversion. On MySQL, DDL transactions and locking differ from SQLite. Back up, assess legacy values and verify the migration on a restored test copy before using it on a live database.
+The current migration chain ends at `d6e7f8a9b0c1`; see docs/BASELINE_AUDIT.md for forward repair and duplicate-preservation behavior. It converts monetary columns to fixed scale without creating or dropping user records. Upgrading an existing database rounds legacy values to the database's two-decimal behavior. Downgrading restores the prior column type but cannot recover precision already lost to a scale conversion. On MySQL, DDL transactions and locking differ from SQLite. Back up, assess legacy values and verify the migration on a restored test copy before using it on a live database.
 
 The transaction and income filter endpoints accept optional `limit` from 1 to 100 and a nonnegative `offset`. Existing calls without pagination parameters retain their response behavior.
 

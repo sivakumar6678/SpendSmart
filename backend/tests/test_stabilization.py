@@ -24,7 +24,7 @@ from models import Achievement, Budget, Notification, PasswordResetToken, User
 class January(datetime):
     @classmethod
     def now(cls, tz=None):
-        return cls(2026, 1, 15, tzinfo=tz)
+        return datetime(2026, 1, 15, tzinfo=tz)
 
 
 class SpendSmartTests(unittest.TestCase):
@@ -649,9 +649,8 @@ class SpendSmartTests(unittest.TestCase):
             except IntegrityError:
                 db.session.rollback()
 
-    def test_uniqueness_migration_round_trip_cleans_duplicates(self):
-        # Checkpoint 1C.2: upgrade removes pre-existing duplicates and
-        # downgrade removes the constraints/columns cleanly.
+    def test_uniqueness_migration_preserves_duplicates_and_aborts(self):
+        # Duplicate legacy rows must survive a refused uniqueness migration.
         with self.app.app_context():
             downgrade(revision='d4302e19b523')
             db.session.execute(text(
@@ -664,19 +663,12 @@ class SpendSmartTests(unittest.TestCase):
                 "INSERT INTO achievements(user_id,title,description,badge_type)"
                 " VALUES (1,'A','A','streak_master'),(1,'B','B','streak_master')"))
             db.session.commit()
-            upgrade()
-            budgets = db.session.execute(text(
-                "SELECT COUNT(*) FROM budgets WHERE user_id=1")).scalar_one()
-            self.assertEqual(budgets, 1)
-            achievements = db.session.execute(text(
-                "SELECT COUNT(*) FROM achievements WHERE user_id=1")).scalar_one()
-            self.assertEqual(achievements, 1)
-            columns = {c['name'] for c in inspect(db.engine).get_columns('budgets')}
-            self.assertIn('category_key', columns)
-            downgrade(revision='d4302e19b523')
+            with self.assertRaises(SystemExit):
+                upgrade()
+            self.assertEqual(db.session.execute(text('SELECT COUNT(*) FROM budgets')).scalar_one(), 2)
+            self.assertEqual(db.session.execute(text('SELECT COUNT(*) FROM achievements')).scalar_one(), 2)
             columns = {c['name'] for c in inspect(db.engine).get_columns('budgets')}
             self.assertNotIn('category_key', columns)
-            upgrade()
 
     def test_category_and_source_labels_are_trim_normalized(self):
         # Checkpoint 2.2: surrounding whitespace must not fragment
@@ -1147,7 +1139,7 @@ class SpendSmartTests(unittest.TestCase):
 
     def test_schedule_modes_automatic_reminder_confirm_and_subscription(self):
         # Checkpoint 3.4: automatic schedules materialize due occurrences
-        # on list (capped catch-up, via the audited path); reminder and
+        # on CSRF-protected processing (capped, audited); reminder and
         # confirm schedules never auto-create; subscriptions are a flag.
         alice = self.login(self.register('modesalice'))
         body = dict(title='Rent', kind='expense', label='Housing', amount='100.00',
@@ -1156,6 +1148,7 @@ class SpendSmartTests(unittest.TestCase):
             **body, 'title': 'Auto rent', 'mode': 'automatic', 'nextDue': '2026-01-01',
         })
         self.assertEqual((auto['mode'], auto['isSubscription']), ('automatic', False))
+        self.call('POST', 'schedules/process-due', 200, headers=alice, json={})
         # Weekly from Jan 1: list load materializes every due week up to
         # today (capped at 12), each audited; nextDue advances.
         listed = self.call('GET', 'schedules', 200, headers=alice)
@@ -1461,3 +1454,58 @@ class SpendSmartTests(unittest.TestCase):
         self.assertEqual(bob_view['totals'], {'income': '0.00', 'expenses': '0.00', 'net': '0.00'})
         self.assertEqual(bob_view['wallets'], [])
         self.assertEqual(bob_view['categories'], [])
+
+    def test_schedule_get_is_read_only_and_processing_requires_csrf(self):
+        alice = self.login(self.register('safeget'))
+        self.call('POST', 'schedules', 201, headers=alice, json=dict(
+            title='Due', kind='expense', label='Food', amount='10.00',
+            paymentMethod='Cash', frequency='monthly', mode='automatic', nextDue='2026-01-01'))
+        self.call('GET', 'schedules', 200, headers=alice)
+        self.assertEqual(self.call('GET', 'transactions/filter', 200, headers=alice)['transactions'], [])
+        self.assertEqual(alice.post('/api/schedules/process-due', json={}).status_code, 401)
+        result = self.call('POST', 'schedules/process-due', 200, headers=alice, json={})
+        self.assertGreater(result['processed'], 0)
+
+    def test_card_refund_and_edit_invariants(self):
+        alice = self.login(self.register('cardfix'))
+        card = self.call('POST', 'credit-cards', 201, headers=alice, json=dict(
+            name='Card', creditLimit='100.00', statementDay=1, dueDay=20))
+        charge = self.call('POST', f"credit-cards/{card['id']}/charges", 201, headers=alice,
+                           json=dict(category='Food', amount='80.00', date='2026-01-01'))
+        changes = self.call('GET', f"entries/expense/{charge['id']}/changes", 200, headers=alice)
+        self.assertEqual(len(changes['items']), 1)
+        refund = self.call('POST', f"transactions/{charge['id']}/refund", 201, headers=alice,
+                           json=dict(amount='30.00', date='2026-01-02'))
+        view = self.call('GET', 'credit-cards', 200, headers=alice)['cards'][0]
+        self.assertEqual(view['outstanding'], '50.00')
+        self.call('PUT', f"transactions/{refund['id']}", 400, headers=alice, json={'amount':'81.00'})
+        self.call('PUT', f"transactions/{charge['id']}", 400, headers=alice, json={'amount':'29.00'})
+        self.call('PUT', f"transactions/{charge['id']}", 400, headers=alice, json={'amount':'150.00'})
+        account = self.call('POST', 'accounts', 201, headers=alice,
+                            json=dict(name='Bank', kind='bank', openingBalance='100.00'))
+        self.call('PUT', f"transactions/{charge['id']}", 409, headers=alice,
+                  json={'accountId':account['id']})
+        self.call('POST', f"credit-cards/{card['id']}/charges", 400, headers=alice,
+                  json=dict(category='x'*101, amount='1', date='2026-01-01'))
+
+    def test_invalid_loan_date_and_analytics_overflow_are_client_errors(self):
+        alice = self.login(self.register('badinputs'))
+        self.call('POST', 'loans', 400, headers=alice,
+                  json=dict(name='Loan', direction='borrowed', principalAmount='100'))
+        self.call('GET', 'analytics?preset=daily&date=9999-12-31', 400, headers=alice)
+
+    def test_undo_does_not_overwrite_newer_edit(self):
+        alice = self.login(self.register('staleundo'))
+        self.entry('add-expense', alice, '10.00')
+        row = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions'][0]
+        history = self.call('GET', f"entries/expense/{row['id']}/changes", 200, headers=alice)
+        self.call('PUT', f"transactions/{row['id']}", 200, headers=alice, json={'amount':'20.00'})
+        self.call('POST', f"entry-changes/{history['items'][0]['id']}/undo", 409, headers=alice, json={})
+
+    def test_forward_migration_repairs_missing_approved_at(self):
+        with self.app.app_context():
+            downgrade(revision='c3d4e5f6a7b8')
+            db.session.execute(text('ALTER TABLE income_allocations DROP COLUMN approved_at'))
+            db.session.commit()
+            upgrade()
+            self.assertIn('approved_at', {c['name'] for c in inspect(db.engine).get_columns('income_allocations')})

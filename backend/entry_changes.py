@@ -20,7 +20,7 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from extensions import db
-from models import EntryChange, Income, Transaction
+from models import Account, EntryChange, Income, Transaction, User
 
 entry_changes_bp = Blueprint('entry_changes', __name__)
 
@@ -116,6 +116,7 @@ def list_entry_changes():
 @jwt_required()
 def undo_entry_change(change_id):
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     change = EntryChange.query.filter_by(id=change_id, user_id=user_id).first()
     if change is None:
         return jsonify(error='Change not found'), 404
@@ -130,6 +131,23 @@ def undo_entry_change(change_id):
     before = json.loads(change.before_json) if change.before_json else None
     after = json.loads(change.after_json) if change.after_json else None
     current = model.query.filter_by(id=change.entry_id, user_id=user_id).first()
+
+    # Undo must not bypass later edits or approved allocation invariants.
+    if kind == 'income':
+        from allocations import approved_allocation_for
+        if approved_allocation_for(user_id, change.entry_id):
+            return jsonify(error='Approved allocation prevents undoing this income.'), 409
+    if current is not None and after is not None and snapshot(current, kind) != after:
+        return jsonify(error='Entry has changed since this operation; undo newer changes first.'), 409
+    if kind == 'expense':
+        if (before and (before.get('refundOf') or before.get('cardId'))) or (
+                current and (current.refund_of or current.card_id)):
+            return jsonify(error='Linked card/refund entries require explicit correction, not undo.'), 409
+        if Transaction.query.filter_by(user_id=user_id, refund_of=change.entry_id).first():
+            return jsonify(error='Remove linked refunds before undoing this expense.'), 409
+    if before and before.get('accountId') is not None and not Account.query.filter_by(
+            id=before['accountId'], user_id=user_id).first():
+        return jsonify(error='The original account no longer exists.'), 409
 
     try:
         if change.action == 'create':

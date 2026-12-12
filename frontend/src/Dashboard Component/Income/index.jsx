@@ -203,7 +203,7 @@ const IncomeForm = ({ onSuccess }) => {
                                                 renderInput={props => <TextField {...props} required label="Income source" helperText="Choose a source or type your own, such as Salary — Company A." />} />
                                         </Grid>
                                         <Grid item xs={12} md={6}>
-                                            <TextField fullWidth label="Amount" name="amount" type="number" value={income.amount} onChange={handleChange} required InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }} />
+                                            <TextField fullWidth label="Amount" name="amount" type="number" inputProps={{ min: '0.01', step: '0.01' }} value={income.amount} onChange={handleChange} required InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }} />
                                         </Grid>
                                         <Grid item xs={12} md={6}>
                                             <TextField fullWidth label="Date" name="date" type="date" value={income.date} onChange={handleChange} required InputLabelProps={{ shrink: true }} />

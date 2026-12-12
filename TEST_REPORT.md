@@ -1,3 +1,5 @@
+> Current audit (2026-12-12): [development handover](docs/DEVELOPMENT_HANDOVER.md), [verified progress](docs/PROGRESS.md), [test evidence](docs/TEST_REPORT.md). Older status statements below are historical and do not certify current completion.
+
 # SpendSmart verification report
 
 Verified on Linux with Node.js 24.22.2, npm 11.19.1, Python 3.12.3 and MySQL Client 8.0.46.

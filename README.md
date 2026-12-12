@@ -1,3 +1,5 @@
+> Current audit (2026-12-12): [development handover](docs/DEVELOPMENT_HANDOVER.md), [verified progress](docs/PROGRESS.md), [test evidence](docs/TEST_REPORT.md). Older status statements below are historical and do not certify current completion.
+
 ---
 
 # SpendSmart
@@ -23,7 +25,7 @@ The repository is divided into the following sections:
 
 - **Frontend**: Developed using React.js for a dynamic and user-friendly interface.
 - **Backend**: Powered by Flask-SQLAlchemy with MySQL for database integration.
-- **Virtual Environment**: Created in `backend/venv`.
+- **Virtual Environment**: Created in `backend/.venv`.
 
 ## Local setup
 
@@ -56,7 +58,7 @@ Optional email recovery requires a STARTTLS SMTP relay configured through
 Apply migrations and start the app:
 
 ```bash
-(cd backend && venv/bin/python -m flask --app app db upgrade)
+(cd backend && .venv/bin/python -m flask --app app db upgrade)
 ./start.sh
 ```
 
@@ -67,7 +69,7 @@ including its `/api` path.
 ## Checks
 
 ```bash
-(cd backend && venv/bin/python -m unittest discover -s tests -v)
+(cd backend && .venv/bin/python -m unittest discover -s tests -v)
 (cd frontend && npm run lint && npm run build)
 ```
 
@@ -149,7 +151,7 @@ savings accounts, and full balance includes them. Account opening balances
 and transaction history are separate inputs, so enter opening balances that
 do not already include transactions you plan to assign.
 
-After updating, run `venv/bin/python -m flask --app app db upgrade` from
+After updating, run `.venv/bin/python -m flask --app app db upgrade` from
 `backend` before starting the app. Revision `b2108c477d12` adds account tables
 and optional account links. Existing income and expenses start unassigned.
 
@@ -194,8 +196,8 @@ After pulling these changes, update the isolated backend environment and schema:
 
 ```bash
 cd backend
-venv/bin/python -m pip install -r requirements.txt
-venv/bin/python -m flask --app app db upgrade
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m flask --app app db upgrade
 cd ..
 ./start.sh
 ```

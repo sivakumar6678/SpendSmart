@@ -395,6 +395,9 @@ def charge_card(card_id):
             notes=data.get('notes', ''), other_source=data.get('otherSource', ''),
         )
         db.session.add(charge)
+        db.session.flush()
+        from entry_changes import record_change, snapshot
+        record_change(user_id, 'expense', charge.id, 'create', None, snapshot(charge, 'expense'))
         db.session.commit()
         return jsonify(id=charge.id, cardId=card.id, amount=charge.amount,
                        category=charge.category, date=charge.date.isoformat()), 201
@@ -506,7 +509,9 @@ def save_loan(loan_id):
         if not rate.is_finite() or rate < 0 or rate > 100:
             raise ValueError('Annual rate must be between 0 and 100')
         start_raw = data.get('startDate', loan.start_date.isoformat() if loan else None)
-        start = date.fromisoformat(start_raw) if isinstance(start_raw, str) else loan.start_date
+        if not isinstance(start_raw, str):
+            raise ValueError('Enter a valid loan start date')
+        start = date.fromisoformat(start_raw)
         account_id = owned_account_id(user_id, data.get('accountId', loan.account_id if loan else None))
         emi_raw = data.get('expectedEmi', loan.expected_emi if loan else None)
         emi = nonnegative_amount(emi_raw) if emi_raw not in (None, '') else None

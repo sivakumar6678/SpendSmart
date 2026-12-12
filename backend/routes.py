@@ -1474,6 +1474,7 @@ def payment_method_analysis():
 @jwt_required()
 def update_transaction(transaction_id):
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     transaction = Transaction.query.filter_by(id=transaction_id, user_id=user_id).first()
 
     if not transaction:
@@ -1484,6 +1485,35 @@ def update_transaction(transaction_id):
         return jsonify(error="Expected a JSON object"), 400
     try:
         _before_txn = snapshot(transaction, 'expense')
+        # Refunds retain their original funding source and cannot exceed it.
+        amount = positive_amount(data.get('amount', transaction.amount))
+        if transaction.refund_of is not None:
+            original = Transaction.query.filter_by(id=transaction.refund_of, user_id=user_id).first()
+            refunded = db.session.query(db.func.sum(Transaction.amount)).filter(
+                Transaction.refund_of == transaction.refund_of,
+                Transaction.id != transaction.id, Transaction.user_id == user_id).scalar() or ZERO_MONEY
+            if original is None or amount + refunded > original.amount:
+                return jsonify(error='Refund exceeds the remaining refundable amount.'), 400
+            if data.get('accountId', transaction.account_id) != original.account_id:
+                return jsonify(error='Refund funding account must match the original expense.'), 400
+        else:
+            refunded = db.session.query(db.func.sum(Transaction.amount)).filter_by(
+                refund_of=transaction.id, user_id=user_id).scalar() or ZERO_MONEY
+            if amount < refunded:
+                return jsonify(error='Expense cannot be less than its refunds.'), 400
+            if refunded and data.get('accountId', transaction.account_id) != transaction.account_id:
+                return jsonify(error='Remove refunds before changing the funding account.'), 409
+        if transaction.card_id is not None:
+            if data.get('accountId') is not None:
+                return jsonify(error='A card purchase cannot also debit an account.'), 400
+            if transaction.refund_of is None:
+                from accounts import _card_totals
+                from models import CreditCard
+                card = db.session.get(CreditCard, transaction.card_id)
+                charges, payments = _card_totals(user_id, card)
+                if charges - payments - transaction.amount + amount > card.credit_limit:
+                    return jsonify(error='This charge exceeds the available credit limit.'), 400
+
         _category = data.get('category', transaction.category)
         transaction.category = _category.strip() if isinstance(_category, str) else _category
         if 'accountId' in data:
@@ -1521,6 +1551,7 @@ def update_transaction(transaction_id):
 @jwt_required()
 def delete_transaction(transaction_id):
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     transaction = Transaction.query.filter_by(id=transaction_id, user_id=user_id).first()
 
     if not transaction:
@@ -1555,6 +1586,7 @@ def refund_transaction(transaction_id):
     positive and no more than the not-yet-refunded remainder.
     """
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     original = Transaction.query.filter_by(id=transaction_id, user_id=user_id).first()
     if not original:
         return jsonify({'error': 'Transaction not found'}), 404
@@ -1576,6 +1608,7 @@ def refund_transaction(transaction_id):
         refund = Transaction(
             user_id=user_id,
             account_id=original.account_id,
+            card_id=original.card_id,
             refund_of=original.id,
             category=original.category,
             amount=amount,

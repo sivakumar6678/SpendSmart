@@ -29,7 +29,6 @@ htmlcov/
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
-backend/migrations/versions
 # OS
 .DS_Store
 Thumbs.db
@@ -48,6 +47,7 @@ node_modules/
 dist/
 dist-ssr/
 *.local
+docs
 
 # Database
 *.db
@@ -56,4 +56,5 @@ dist-ssr/
 
 # Uploads
 static/uploads/
-docs/
+CLAUDE.md
+AGENTS.md
