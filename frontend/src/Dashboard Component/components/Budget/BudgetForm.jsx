@@ -15,6 +15,8 @@ import {
   Box
 } from '@mui/material';
 import { useAppContext } from '../../context/dashboardContext';
+import { moneyValue } from '../../workspace/money';
+import { expenseCategories as categories, withCustomOptions } from '../../utils/categoryOptions';
 
 const BudgetForm = ({ open, onClose, budget = null }) => {
   const { addBudget, updateBudget } = useAppContext();
@@ -39,13 +41,13 @@ const BudgetForm = ({ open, onClose, budget = null }) => {
 
     try {
       // Validate form
-      if (!formData.amount || isNaN(formData.amount) || parseFloat(formData.amount) <= 0) {
+      if (!formData.amount || isNaN(moneyValue(formData.amount)) || moneyValue(formData.amount) <= 0) {
         throw new Error('Please enter a valid amount');
       }
 
       const budgetData = {
         ...formData,
-        amount: parseFloat(formData.amount)
+        amount: String(formData.amount)
       };
 
       if (budget) {
@@ -63,17 +65,6 @@ const BudgetForm = ({ open, onClose, budget = null }) => {
       setLoading(false);
     }
   };
-
-  const categories = [
-    'Food',
-    'Transport',
-    'Entertainment',
-    'Shopping',
-    'Bills',
-    'Health',
-    'Education',
-    'Others'
-  ];
 
   const months = [
     { value: 1, label: 'January' },
@@ -107,7 +98,7 @@ const BudgetForm = ({ open, onClose, budget = null }) => {
               <MenuItem value="">
                 <em>Total Budget (All Categories)</em>
               </MenuItem>
-              {categories.map(category => (
+              {withCustomOptions(categories, formData.category).map(category => (
                 <MenuItem key={category} value={category}>{category}</MenuItem>
               ))}
             </Select>
@@ -177,7 +168,7 @@ const BudgetForm = ({ open, onClose, budget = null }) => {
 BudgetForm.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
-  budget: PropTypes.shape({ id: PropTypes.number, category: PropTypes.string, amount: PropTypes.number, month: PropTypes.number, year: PropTypes.number }),
+  budget: PropTypes.shape({ id: PropTypes.number, category: PropTypes.string, amount: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), month: PropTypes.number, year: PropTypes.number }),
 };
 
 export default BudgetForm;

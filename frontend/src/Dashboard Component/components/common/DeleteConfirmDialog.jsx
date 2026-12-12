@@ -1,38 +1,19 @@
 import PropTypes from 'prop-types';
-import {
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogContentText,
-  DialogActions,
-  Button
-} from '@mui/material';
+import ConfirmDialog from './ConfirmDialog';
 
-const DeleteConfirmDialog = ({ open, onClose, onConfirm, title, content }) => {
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      aria-labelledby="alert-dialog-title"
-      aria-describedby="alert-dialog-description"
-    >
-      <DialogTitle id="alert-dialog-title">{title}</DialogTitle>
-      <DialogContent>
-        <DialogContentText id="alert-dialog-description">
-          {content}
-        </DialogContentText>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} color="primary">
-          Cancel
-        </Button>
-        <Button onClick={onConfirm} disabled={!onConfirm} color="error" variant="contained" autoFocus>
-          Delete
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
-};
+// Checkpoint 1D.2: thin destructive wrapper over ConfirmDialog.
+// Kept so existing Budget/SavingGoal call sites are unchanged.
+const DeleteConfirmDialog = ({ open, onClose, onConfirm, title, content }) => (
+  <ConfirmDialog
+    open={open}
+    onClose={onClose}
+    onConfirm={onConfirm}
+    title={title}
+    content={content}
+    confirmLabel="Delete"
+    destructive
+  />
+);
 
 DeleteConfirmDialog.propTypes = {
   open: PropTypes.bool.isRequired,

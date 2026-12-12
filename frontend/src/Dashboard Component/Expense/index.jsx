@@ -4,6 +4,8 @@ import AccountSelect from '../workspace/AccountSelect';
 import { useSearchParams } from 'react-router-dom';
 import AdvancedFilters from '../components/Transactions/AdvancedFilters';
 import { apiService } from '../../services/api.js';
+import { formatMoney } from '../workspace/money';
+import { expenseCategories, withCustomOptions } from '../utils/categoryOptions';
 import { useState, useEffect } from "react";
 import {
     TextField,
@@ -97,8 +99,8 @@ const ExpenseForm = ({ onSuccess }) => {
             const data = await apiService.expense.getAll();
             setOriginalExpenses(data.recentExpenses);
             setRecentExpenses(data.recentExpenses);
-            setTotalMonthlyExpense(data.totalMonthlyExpenses);
-            setTotalAllTimeExpense(data.totalExpenses || 0);
+            setTotalMonthlyExpense(data.totalMonthlyExpenses ?? 0);
+            setTotalAllTimeExpense(data.totalExpenses ?? 0);
         } catch (error) {
             console.error(error);
         }
@@ -140,7 +142,7 @@ const ExpenseForm = ({ onSuccess }) => {
                             <Box>
                                 <Typography variant="h6">Total Expenses (All Time)</Typography>
                                 <Typography variant="h3" fontWeight="bold">
-                                    ₹{totalAllTimeExpense.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    {formatMoney(totalAllTimeExpense)}
                                 </Typography>
                             </Box>
                             <ExpenseIcon sx={{ fontSize: 60, opacity: 0.8 }} />
@@ -153,7 +155,7 @@ const ExpenseForm = ({ onSuccess }) => {
                             <Box>
                                 <Typography variant="h6">This Month&apos;s Expenses</Typography>
                                 <Typography variant="h3" fontWeight="bold">
-                                    ₹{totalMonthlyExpense.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    {formatMoney(totalMonthlyExpense)}
                                 </Typography>
                             </Box>
                             <ExpenseIcon sx={{ fontSize: 60, opacity: 0.8 }} />
@@ -181,7 +183,7 @@ const ExpenseForm = ({ onSuccess }) => {
                                     <Grid container spacing={2}>
                                         <Grid item xs={12} md={6}>
                                             <TextField select fullWidth label="Category" name="category" value={expense.category} onChange={handleChange} required>
-                                                {["Food", "Transport", "Entertainment", "Shopping", "Bills", "Health", "Education", "Others"].map(opt => (
+                                                {withCustomOptions(expenseCategories, expense.category).map(opt => (
                                                     <MenuItem key={opt} value={opt}>{opt}</MenuItem>
                                                 ))}
                                             </TextField>
@@ -244,7 +246,7 @@ const ExpenseForm = ({ onSuccess }) => {
                                                 <TableCell>{row.paymentMethod}</TableCell>
                                                 <TableCell sx={{ color: 'text.secondary', maxWidth: 200 }} noWrap>{row.notes}</TableCell>
                                                 <TableCell align="right" sx={{ fontWeight: 'bold', color: 'error.main' }}>
-                                                    ₹{row.amount.toLocaleString('en-IN')}
+                                                    {formatMoney(row.amount)}
                                                 </TableCell>
                                                 <TableCell>
                                                     <Button onClick={event => { event.stopPropagation(); viewEntry(row.id); }}>Details</Button>

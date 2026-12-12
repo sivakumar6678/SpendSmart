@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField } from '@mui/material';
-import { Add, SwapHoriz, WalletOutlined } from '@mui/icons-material';
+import { Add, SwapHoriz, VisibilityOffOutlined, VisibilityOutlined, WalletOutlined } from '@mui/icons-material';
 import { apiService } from '../../services/api';
 import { localDate, money } from './ledger';
+import { moneyValue } from './money';
+import LoadingIndicator from '../components/common/LoadingIndicator';
+import EmptyState from '../components/common/EmptyState';
 
 const kinds = { cash: 'Cash', bank: 'Bank', wallet: 'Wallet', savings: 'Savings' };
 
@@ -12,17 +15,40 @@ export default function Accounts() {
   const [form, setForm] = useState({});
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
+  // Checkpoint 2.1: reserved savings hidden by default on every app
+  // opening (this mount); reveal is explicit and session-only — never
+  // persisted, so leaving/reloading the page hides savings again.
+  const [showSavings, setShowSavings] = useState(false);
+  const [cards, setCards] = useState([]);
+  const [loans, setLoans] = useState([]);
   const refresh = useCallback(async () => {
     try {
       setData(await apiService.get('/accounts'));
     } catch (error) {
       setMessage(error.message);
     }
+    try {
+      setCards((await apiService.get('/credit-cards')).cards);
+    } catch {
+      setCards([]);
+    }
+    try {
+      setLoans((await apiService.get('/loans')).loans);
+    } catch {
+      setLoans([]);
+    }
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
   const open = (type, kind = 'cash') => {
     setMessage('');
-    setForm(type === 'account' ? { name: '', kind, openingBalance: '0' } : { fromAccountId: '', toAccountId: '', amount: '', date: localDate() });
+    setForm(type === 'account' ? { name: '', kind, openingBalance: '0' }
+      : type === 'pocket' ? { name: '', accountId: data?.accounts?.[0]?.id ?? '', reservedAmount: '0' }
+      : type === 'card' ? { name: '', creditLimit: '', statementDay: 1, dueDay: 15 }
+      : type === 'charge' ? { cardId: cards?.[0]?.id ?? '', category: 'Food', amount: '', date: localDate() }
+      : type === 'pay' ? { cardId: cards?.[0]?.id ?? '', accountId: data?.accounts?.[0]?.id ?? '', amount: '', date: localDate() }
+      : type === 'loan' ? { name: '', direction: 'borrowed', principalAmount: '', annualRate: '0', accountId: data?.accounts?.[0]?.id ?? '', startDate: localDate(), expectedEmi: '', nextDue: '' }
+      : type === 'repay' ? { loanId: loans?.[0]?.id ?? '', accountId: data?.accounts?.[0]?.id ?? '', amount: '', date: localDate() }
+      : { fromAccountId: '', toAccountId: '', amount: '', date: localDate() });
     setMode(type);
   };
   const change = event => setForm(old => ({ ...old, [event.target.name]: event.target.value }));
@@ -34,6 +60,36 @@ export default function Accounts() {
       if (mode === 'account') {
         if (form.id) await apiService.put(`/accounts/${form.id}`, form);
         else await apiService.post('/accounts', form);
+      }
+      else if (mode === 'pocket') {
+        if (form.id) await apiService.put(`/savings-pockets/${form.id}`, form);
+        else await apiService.post('/savings-pockets', form);
+      }
+      else if (mode === 'pocket-delete') {
+        await apiService.delete(`/savings-pockets/${form.id}`);
+      }
+      else if (mode === 'card') {
+        if (form.id) await apiService.put(`/credit-cards/${form.id}`, form);
+        else await apiService.post('/credit-cards', form);
+      }
+      else if (mode === 'card-delete') {
+        await apiService.delete(`/credit-cards/${form.id}`);
+      }
+      else if (mode === 'charge') {
+        await apiService.post(`/credit-cards/${form.cardId}/charges`, form);
+      }
+      else if (mode === 'pay') {
+        await apiService.post(`/credit-cards/${form.cardId}/payments`, form);
+      }
+      else if (mode === 'loan') {
+        if (form.id) await apiService.put(`/loans/${form.id}`, form);
+        else await apiService.post('/loans', form);
+      }
+      else if (mode === 'loan-delete') {
+        await apiService.delete(`/loans/${form.id}`);
+      }
+      else if (mode === 'repay') {
+        await apiService.post(`/loans/${form.loanId}/repayments`, form);
       }
       else if (mode === 'transfer') {
         if (form.id) await apiService.put(`/account-transfers/${form.id}`, form);
@@ -49,32 +105,89 @@ export default function Accounts() {
     }
   };
   const accountName = id => data.accounts.find(account => account.id === id)?.name;
+  const hasSavings = Boolean(data?.accounts?.some(account => account.kind === 'savings'));
+  const savingsHidden = account => account.kind === 'savings' && !showSavings;
+  const visibleAccounts = data ? data.accounts.filter(account => showSavings || !savingsHidden(account)) : [];
+  const isSavingsTransfer = transfer => {
+    const from = data?.accounts.find(account => account.id === transfer.fromAccountId);
+    const to = data?.accounts.find(account => account.id === transfer.toAccountId);
+    return from?.kind === 'savings' || to?.kind === 'savings';
+  };
   return <>
     <header className="ledger-heading"><div><h1>Banks & accounts</h1><p>Add each bank separately, including multiple accounts at the same bank.</p></div>
       <div className="ledger-controls"><Button startIcon={<SwapHoriz />} variant="outlined" disabled={(data?.accounts.length || 0) < 2} onClick={() => open('transfer')}>Transfer</Button>
         <Button startIcon={<Add />} variant="outlined" onClick={() => open('account')}>Add account</Button><Button startIcon={<Add />} variant="contained" onClick={() => open('account', 'bank')}>Add bank</Button></div>
     </header>
     {message && !mode && <Alert severity="error">{message}</Alert>}
-    {!data && !message && <p role="status">Loading accounts…</p>}
+    {!data && !message && <LoadingIndicator label="Loading accounts…" />}
     {data && <>
       <div className="ledger-metrics">
-        <article className="ledger-panel ledger-balance"><WalletOutlined /><h2>Available balance</h2><strong>{money.format(data.availableBalance)}</strong><p>Cash, banks and wallets</p></article>
-        <article className="ledger-panel"><h2>Full balance</h2><strong>{money.format(data.fullBalance)}</strong><p>Includes savings</p></article>
+        <article className="ledger-panel ledger-balance"><WalletOutlined /><h2>Available balance</h2><strong>{money.format(data.availableBalance)}</strong><p>Excludes savings accounts and pocket reservations</p></article>
+        <article className="ledger-panel"><h2>Reserved in pockets</h2><strong>{money.format(data.reservedBalance)}</strong><p>Virtual reservations; money stays in its account</p></article>
+        <article className="ledger-panel"><h2>Full balance</h2>
+          {showSavings
+            ? <><strong>{money.format(data.fullBalance)}</strong><p>Includes savings</p></>
+            : <><strong aria-label="Savings hidden">••••••</strong>
+              <p>Savings hidden. Use “Show savings balances” to reveal them for this visit.</p></>}
+        </article>
         <article className="ledger-panel"><h2>Unassigned activity</h2><strong>{money.format(data.unassignedBalance)}</strong><p>Net transactions without a linked account</p></article>
       </div>
       <div className="ledger-columns">
         <section className="ledger-panel"><h2>Your accounts</h2>
-          {!data.accounts.length && <p className="ledger-muted">Add an account to start tracking its balance.</p>}
-          {data.accounts.map(account => <div className="ledger-row" key={account.id}>
-            <WalletOutlined /><span><strong>{account.name}</strong><small>{kinds[account.kind]}</small></span><strong>{money.format(account.balance)}</strong>
+          {!data.accounts.length && <EmptyState message="Add an account to start tracking its balance." />}
+          {visibleAccounts.map(account => <div className="ledger-row" key={account.id}>
+            <WalletOutlined /><span><strong>{account.name}</strong><small>{kinds[account.kind]}{moneyValue(account.reservedBalance) > 0 ? ` · ${money.format(account.reservedBalance)} reserved` : ''}</small></span><strong>{money.format(account.balance)}</strong>
             <Button size="small" onClick={() => { setMessage(''); setForm(account); setMode('account'); }}>Edit</Button>
           </div>)}
+          {hasSavings && !showSavings && <EmptyState
+            message="Savings accounts are hidden on this visit."
+            action={<Button size="small" startIcon={<VisibilityOutlined />} onClick={() => setShowSavings(true)}>Show savings balances</Button>} />}
+          {showSavings && <EmptyState
+            message="Savings balances are visible for this visit only and will hide again when you leave this page."
+            action={<Button size="small" startIcon={<VisibilityOffOutlined />} onClick={() => setShowSavings(false)}>Hide savings</Button>} />}
+        </section>
+        <section className="ledger-panel"><h2>Savings pockets</h2>
+          <p>Reserve part of an account for a purpose without moving money. Reserved amounts reduce available balance only.</p>
+          {!data.pockets?.length && <EmptyState message="No pockets yet. Add one to earmark part of an account." />}
+          {data.pockets?.map(pocket => <div className="ledger-row" key={pocket.id}>
+            <SwapHoriz /><span><strong>{pocket.name}</strong><small>{accountName(pocket.accountId)} · reserved {money.format(pocket.reservedAmount)}</small></span>
+            <Button size="small" onClick={() => { setMessage(''); setForm(pocket); setMode('pocket'); }}>Edit</Button>
+            <Button size="small" onClick={() => { setMessage(''); setForm(pocket); setMode('pocket-delete'); }}>Delete</Button>
+          </div>)}
+          <Button size="small" disabled={!data.accounts.length} onClick={() => open('pocket')}>Add pocket</Button>
+        </section>
+        <section className="ledger-panel"><h2>Credit cards</h2>
+          <p>Card purchases count as expenses and increase what you owe. Paying a card settles that debt from an account; payments are not expenses.</p>
+          {!cards.length && <EmptyState message="No credit cards yet. Add one to track its limit and balance." />}
+          {cards.map(card => <div className="ledger-row" key={card.id}>
+            <WalletOutlined /><span><strong>{card.name}</strong>
+              <small>Limit {money.format(card.creditLimit)} · Outstanding {money.format(card.outstanding)} · Available {money.format(card.availableCredit)}</small></span>
+            <Button size="small" onClick={() => { setMessage(''); setForm({ ...card, cardId: card.id }); setMode('charge'); }}>Charge</Button>
+            <Button size="small" disabled={moneyValue(card.outstanding) <= 0} onClick={() => { setMessage(''); setForm({ cardId: card.id, accountId: data.accounts?.[0]?.id ?? '', amount: String(card.outstanding), date: localDate() }); setMode('pay'); }}>Pay</Button>
+            <Button size="small" onClick={() => { setMessage(''); setForm(card); setMode('card'); }}>Edit</Button>
+            <Button size="small" onClick={() => { setMessage(''); setForm(card); setMode('card-delete'); }}>Delete</Button>
+          </div>)}
+          <Button size="small" onClick={() => open('card')}>Add credit card</Button>
+        </section>
+        <section className="ledger-panel"><h2>Loans</h2>
+          <p>Money you borrowed or lent, with principal and interest tracked separately. Repayments are not expenses or income.</p>
+          {!loans.length && <EmptyState message="No loans yet. Add a borrowed or lent amount to track what is outstanding." />}
+          {loans.map(loan => <div className="ledger-row" key={loan.id}>
+            <WalletOutlined /><span><strong>{loan.name}</strong>
+              <small>{loan.direction === 'borrowed' ? 'You borrowed' : 'You lent'} {money.format(loan.principalAmount)} · Outstanding {money.format(loan.outstandingPrincipal)}
+                {moneyValue(loan.expectedEmi ?? 0) > 0 ? ` · EMI ${money.format(loan.expectedEmi)}` : ''}
+                {loan.nextDue ? ` · Due ${loan.nextDue}` : ''}</small></span>
+            <Button size="small" disabled={moneyValue(loan.outstandingPrincipal) <= 0} onClick={() => { setMessage(''); setForm({ loanId: loan.id, accountId: loan.accountId ?? data.accounts?.[0]?.id ?? '', amount: String(loan.expectedEmi || loan.outstandingPrincipal), date: localDate() }); setMode('repay'); }}>Repay</Button>
+            <Button size="small" onClick={() => { setMessage(''); setForm({ ...loan, accountId: loan.accountId ?? '', expectedEmi: loan.expectedEmi ?? '', nextDue: loan.nextDue ?? '' }); setMode('loan'); }}>Edit</Button>
+            <Button size="small" onClick={() => { setMessage(''); setForm(loan); setMode('loan-delete'); }}>Delete</Button>
+          </div>)}
+          <Button size="small" onClick={() => open('loan')}>Add loan</Button>
         </section>
         <section className="ledger-panel"><h2>Recent transfers</h2>
-          {!data.transfers.length && <p className="ledger-muted">No transfers yet.</p>}
+          {!data.transfers.length && <EmptyState message="No transfers yet." />}
           {data.transfers.map(transfer => <div className="ledger-row" key={transfer.id}>
             <SwapHoriz /><span><strong>{accountName(transfer.fromAccountId)} → {accountName(transfer.toAccountId)}</strong><small>{transfer.date}</small></span>
-            <strong>{money.format(transfer.amount)}</strong>
+            <strong>{!showSavings && isSavingsTransfer(transfer) ? '••••••' : money.format(transfer.amount)}</strong>
             <Button size="small" onClick={() => { setMessage(''); setForm(transfer); setMode('transfer'); }}>Edit</Button>
             <Button size="small" onClick={() => { setMessage(''); setForm(transfer); setMode('delete'); }}>Delete</Button>
           </div>)}
@@ -83,7 +196,7 @@ export default function Accounts() {
     </>}
     <Dialog open={Boolean(mode)} onClose={() => !pending && setMode('')} fullWidth maxWidth="xs">
       <form onSubmit={save}>
-        <DialogTitle>{mode === 'account' ? (form.id ? 'Edit account' : 'Add an account') : mode === 'transfer' ? (form.id ? 'Edit transfer' : 'Record a transfer') : 'Delete transfer'}</DialogTitle>
+        <DialogTitle>{mode === 'account' ? (form.id ? 'Edit account' : 'Add an account') : mode === 'pocket' ? (form.id ? 'Edit pocket' : 'Add pocket') : mode === 'pocket-delete' ? 'Delete pocket' : mode === 'transfer' ? (form.id ? 'Edit transfer' : 'Record a transfer') : 'Delete transfer'}</DialogTitle>
         <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
           {message && <Alert severity="error">{message}</Alert>}
           {mode === 'account' && <>
@@ -100,9 +213,62 @@ export default function Accounts() {
             <TextField required label="Amount" name="amount" type="number" inputProps={{ min: '0.01', step: '0.01' }} value={form.amount} onChange={change} />
             <TextField required label="Date" name="date" type="date" value={form.date} onChange={change} InputLabelProps={{ shrink: true }} />
           </>}
+          {mode === 'pocket' && <>
+            <TextField required label="Pocket name" name="name" value={form.name} onChange={change} inputProps={{ maxLength: 80 }} helperText="For example: Emergency fund, Trip to Goa." />
+            <TextField select required label="Account" name="accountId" value={form.accountId} onChange={change}>
+              {data.accounts.map(account => <MenuItem key={account.id} value={account.id}>{account.name}</MenuItem>)}
+            </TextField>
+            <TextField required helperText="Cannot exceed the account balance minus other reservations." label="Reserved amount" name="reservedAmount" type="number" inputProps={{ min: '0', step: '0.01' }} value={form.reservedAmount} onChange={change} />
+          </>}
+          {mode === 'pocket-delete' && <p>Deleting this pocket releases its reservation. The account balance itself does not change.</p>}
+          {mode === 'card' && <>
+            <TextField required label="Card name" name="name" value={form.name} onChange={change} inputProps={{ maxLength: 80 }} helperText="A nickname such as HDFC Regalia. No card number is stored." />
+            <TextField required label="Credit limit" name="creditLimit" type="number" inputProps={{ min: '0.01', step: '0.01' }} value={form.creditLimit} onChange={change} />
+            <TextField required label="Statement day (1–28)" name="statementDay" type="number" inputProps={{ min: 1, max: 28, step: 1 }} value={form.statementDay} onChange={change} />
+            <TextField required label="Due day (1–31)" name="dueDay" type="number" inputProps={{ min: 1, max: 31, step: 1 }} value={form.dueDay} onChange={change} />
+          </>}
+          {mode === 'charge' && <>
+            <TextField required label="Category" name="category" value={form.category} onChange={change} />
+            <TextField required label="Amount" name="amount" type="number" inputProps={{ min: '0.01', step: '0.01' }} value={form.amount} onChange={change} />
+            <TextField required label="Date" name="date" type="date" value={form.date} onChange={change} InputLabelProps={{ shrink: true }} />
+            <p>Counts as an expense and increases the card balance owed.</p>
+          </>}
+          {mode === 'pay' && <>
+            <TextField select required label="Pay from account" name="accountId" value={form.accountId} onChange={change}>
+              {data.accounts.map(account => <MenuItem key={account.id} value={account.id}>{account.name}</MenuItem>)}
+            </TextField>
+            <TextField required label="Amount" name="amount" type="number" inputProps={{ min: '0.01', step: '0.01' }} value={form.amount} onChange={change} />
+            <TextField required label="Date" name="date" type="date" value={form.date} onChange={change} InputLabelProps={{ shrink: true }} />
+            <p>Settling the card is not a new expense; the funding account balance decreases.</p>
+          </>}
+          {mode === 'card-delete' && <p>Only cards with no outstanding balance and no charges or payments can be deleted.</p>}
+          {mode === 'loan' && <>
+            <TextField required label="Loan name" name="name" value={form.name} onChange={change} inputProps={{ maxLength: 80 }} helperText="For example: Home loan, lent to Asha." />
+            <TextField select required label="Direction" name="direction" value={form.direction} onChange={change}>
+              <MenuItem value="borrowed">I borrowed</MenuItem>
+              <MenuItem value="lent">I lent</MenuItem>
+            </TextField>
+            <TextField required label="Principal amount" name="principalAmount" type="number" inputProps={{ min: '0.01', step: '0.01' }} value={form.principalAmount} onChange={change} />
+            <TextField label="Annual interest rate (%)" name="annualRate" type="number" inputProps={{ min: '0', max: '100', step: '0.001' }} value={form.annualRate} onChange={change} helperText="Used only to split repayments when you don’t enter a split." />
+            <TextField select label="Linked account (optional)" name="accountId" value={form.accountId} onChange={change}>
+              <MenuItem value="">None</MenuItem>
+              {data.accounts.map(account => <MenuItem key={account.id} value={account.id}>{account.name}</MenuItem>)}
+            </TextField>
+            <TextField required label="Start date" name="startDate" type="date" value={form.startDate} onChange={change} InputLabelProps={{ shrink: true }} />
+            <TextField label="Expected EMI (optional)" name="expectedEmi" type="number" inputProps={{ min: '0', step: '0.01' }} value={form.expectedEmi} onChange={change} />
+            <TextField label="Next due date (optional)" name="nextDue" type="date" value={form.nextDue} onChange={change} InputLabelProps={{ shrink: true }} />
+          </>}
+          {mode === 'repay' && <>
+            <TextField select required label="Through account" name="accountId" value={form.accountId} onChange={change}>
+              {data.accounts.map(account => <MenuItem key={account.id} value={account.id}>{account.name}</MenuItem>)}
+            </TextField>
+            <TextField required label="Amount" name="amount" type="number" inputProps={{ min: '0.01', step: '0.01' }} value={form.amount} onChange={change} helperText="Interest is estimated from the loan rate if you don’t split it." />
+            <TextField required label="Date" name="date" type="date" value={form.date} onChange={change} InputLabelProps={{ shrink: true }} />
+          </>}
+          {mode === 'loan-delete' && <p>Only loans with no repayments can be deleted.</p>}
           {mode === 'delete' && <p>Deleting this transfer will reverse its effect on both account balances.</p>}
         </Stack></DialogContent>
-        <DialogActions><Button onClick={() => setMode('')} disabled={pending}>Cancel</Button><Button type="submit" variant="contained" disabled={pending}>{mode === 'delete' ? 'Delete' : 'Save'}</Button></DialogActions>
+        <DialogActions><Button onClick={() => setMode('')} disabled={pending}>Cancel</Button><Button type="submit" variant="contained" disabled={pending}>{mode === 'delete' || mode === 'pocket-delete' || mode === 'card-delete' || mode === 'loan-delete' ? 'Delete' : 'Save'}</Button></DialogActions>
       </form>
     </Dialog>
   </>;

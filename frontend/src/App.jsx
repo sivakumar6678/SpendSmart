@@ -4,6 +4,7 @@ import { apiService } from './services/api';
 import './App.css'
 import HomeComponent from './Home Component';
 import LoginComponent from './Login Component';
+import LoadingIndicator from './Dashboard Component/components/common/LoadingIndicator';
 
 const Dashboard = lazy(() => import('./Dashboard Component/index.jsx'));
 
@@ -16,11 +17,11 @@ function ProtectedDashboard() {
     return () => { active = false; };
   }, []);
 
-  if (authenticated === null) return <p role="status">Checking session…</p>;
+  if (authenticated === null) return <LoadingIndicator label="Checking session…" />;
   if (!authenticated) return <Navigate to="/login" replace />;
 
   return (
-    <Suspense fallback={<p role="status">Loading dashboard…</p>}>
+    <Suspense fallback={<LoadingIndicator label="Loading dashboard…" />}>
       <Dashboard />
     </Suspense>
   );

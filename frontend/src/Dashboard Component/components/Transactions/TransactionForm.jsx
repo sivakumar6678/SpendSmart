@@ -16,6 +16,8 @@ import {
   Box
 } from '@mui/material';
 import { useAppContext } from '../../context/dashboardContext';
+import { moneyValue } from '../../workspace/money';
+import { expenseCategories, incomeSources, withCustomOptions } from '../../utils/categoryOptions';
 
 const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', onSaved = onClose }) => {
   const { updateTransaction, updateIncome } = useAppContext();
@@ -51,7 +53,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
         throw new Error('Please select a source');
       }
       
-      if (!formData.amount || isNaN(formData.amount) || parseFloat(formData.amount) <= 0) {
+      if (!formData.amount || isNaN(moneyValue(formData.amount)) || moneyValue(formData.amount) <= 0) {
         throw new Error('Please enter a valid amount');
       }
       
@@ -86,28 +88,6 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
     }
   };
 
-  const expenseCategories = [
-    'Food',
-    'Transport',
-    'Entertainment',
-    'Shopping',
-    'Bills',
-    'Health',
-    'Education',
-    'Others'
-  ];
-
-  const incomeSources = [
-    'Salary',
-    'Freelance',
-    'Investments',
-    'Business',
-    'Gift',
-    'Bonus',
-    'From Person',
-    'Other'
-  ];
-
   const paymentMethods = [
     'Cash',
     'Credit Card',
@@ -137,7 +117,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
                 label="Category"
                 required
               >
-                {[...new Set([...expenseCategories, formData.category].filter(Boolean))].map(category => (
+                {withCustomOptions(expenseCategories, formData.category).map(category => (
                   <MenuItem key={category} value={category}>{category}</MenuItem>
                 ))}
               </Select>
@@ -153,7 +133,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
                 label="Source"
                 required
               >
-                {[...new Set([...incomeSources, formData.source].filter(Boolean))].map(source => (
+                {withCustomOptions(incomeSources, formData.source).map(source => (
                   <MenuItem key={source} value={source}>{source}</MenuItem>
                 ))}
               </Select>
@@ -237,7 +217,7 @@ TransactionForm.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   onSaved: PropTypes.func,
-  transaction: PropTypes.shape({ id: PropTypes.number, accountId: PropTypes.number, category: PropTypes.string, source: PropTypes.string, date: PropTypes.string, amount: PropTypes.number, paymentMethod: PropTypes.string, payment_method: PropTypes.string, notes: PropTypes.string }),
+  transaction: PropTypes.shape({ id: PropTypes.number, accountId: PropTypes.number, category: PropTypes.string, source: PropTypes.string, date: PropTypes.string, amount: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), paymentMethod: PropTypes.string, payment_method: PropTypes.string, notes: PropTypes.string }),
   type: PropTypes.oneOf(['income', 'expense']),
 };
 

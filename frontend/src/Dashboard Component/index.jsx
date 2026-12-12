@@ -1,13 +1,14 @@
 import PropTypes from 'prop-types';
 import { lazy, Suspense, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { Alert, Badge, Button, CircularProgress, Drawer, IconButton, Menu, MenuItem } from '@mui/material';
+import { Alert, Badge, BottomNavigation, BottomNavigationAction, Button, Drawer, IconButton, Menu, MenuItem } from '@mui/material';
 import {
-  Add, AccountBalanceWalletOutlined, ArrowDownward, ArrowUpward, CategoryOutlined, EmojiEventsOutlined,
-  FlagOutlined, InsightsOutlined, Logout, Menu as MenuIcon, NotificationsOutlined, PersonOutline,
+  Add, AccountBalanceWalletOutlined, ArrowDownward, ArrowUpward, CategoryOutlined, DateRangeOutlined, EmojiEventsOutlined,
+  FlagOutlined, InsightsOutlined, Logout, Menu as MenuIcon, MoreHoriz, NotificationsOutlined, PersonOutline,
   PieChartOutline, ReceiptLongOutlined, SavingsOutlined, SpaceDashboardOutlined,
 } from '@mui/icons-material';
 import { AppProvider } from './context/AppContext';
+import LoadingIndicator from './components/common/LoadingIndicator';
 import { useAppContext } from './context/dashboardContext';
 import IncomeForm from './Income';
 import ExpenseForm from './Expense';
@@ -15,12 +16,16 @@ import ProfileSection from './components/ProfileSection';
 import EditProfileSection from './components/EditProfileSection';
 import LogoutSection from './components/LogoutSection';
 const Schedules = lazy(() => import('./workspace/Schedules'));
+const IncomeAllocation = lazy(() => import('./workspace/IncomeAllocation'));
+const PlannedExpenses = lazy(() => import('./workspace/PlannedExpenses'));
+const Analytics = lazy(() => import('./workspace/Analytics'));
 const BudgetList = lazy(() => import('./components/Budget/BudgetList'));
 const SavingGoalList = lazy(() => import('./components/SavingGoals/SavingGoalList'));
 const AchievementsList = lazy(() => import('./components/Achievements/AchievementsList'));
 const FinancialInsights = lazy(() => import('./components/Insights/FinancialInsights'));
 import NotificationCenter from './components/Notifications/NotificationCenter';
 import Overview from './workspace/Overview';
+import OnboardingPrompt from './workspace/OnboardingPrompt';
 import Accounts from './workspace/Accounts';
 import Features from './workspace/Features';
 import { readFeatures } from './workspace/featurePreferences';
@@ -35,13 +40,26 @@ const groups = [
     ['income', 'Income', ArrowDownward], ['expenses', 'Expenses', ArrowUpward], ['categories', 'Categories', CategoryOutlined],
   ] },
   { label: 'Planning', items: [
+    ['allocation', 'Income allocation', SavingsOutlined],
     ['schedules', 'Recurring entries', ReceiptLongOutlined], ['budgets', 'Budgets', PieChartOutline], ['goals', 'Savings goals', SavingsOutlined],
+    ['planned', 'Planned & calendar', DateRangeOutlined],
     ['reports', 'Reports', ReceiptLongOutlined], ['insights', 'Insights', InsightsOutlined],
-    ['achievements', 'Achievements', EmojiEventsOutlined],
+    ['achievements', 'Achievements', EmojiEventsOutlined], ['analytics', 'Analytics', InsightsOutlined],
   ] },
   { label: 'Account', items: [
     ['notifications', 'Notifications', NotificationsOutlined], ['profile', 'Profile', PersonOutline], ['settings', 'Settings', MenuIcon], ['logout', 'Sign out', Logout],
   ] },
+];
+
+// Checkpoint 1D.1 mobile shortcuts (APPLICATION_FLOW §03 proposed):
+// Dashboard, Transactions, Accounts, Planning, More. Planning opens the
+// workspace drawer (full navigation); More opens it too. Desktop keeps
+// the sidebar; the top-bar Add transaction stays reachable everywhere.
+const mobileShortcuts = [
+  ['', 'Dashboard', SpaceDashboardOutlined],
+  ['history', 'Transactions', ReceiptLongOutlined],
+  ['accounts', 'Accounts', AccountBalanceWalletOutlined],
+  ['budgets', 'Planning', DateRangeOutlined],
 ];
 
 function DashboardContent({ features, setFeatures }) {
@@ -52,6 +70,8 @@ function DashboardContent({ features, setFeatures }) {
   const [entryMenu, setEntryMenu] = useState(null);
   const [menuPath, setMenuPath] = useState('');
   const overview = pathname.replace(/\/$/, '') === '/dashboard';
+  const mobileSection = mobileShortcuts.findIndex(([path]) =>
+    path === '' ? overview : pathname.startsWith(`/dashboard/${path}`));
   const nav = <nav aria-label="SpendSmart workspace" className="ledger-navigation">
     <Brand to="/dashboard" onClick={() => setMobileOpen(false)} />
     {groups.map(group => <div key={group.label} className="ledger-nav-group">
@@ -83,8 +103,9 @@ function DashboardContent({ features, setFeatures }) {
         </div>
       </header>
       <main className="ledger-content">
+        {overview && <OnboardingPrompt />}
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-        <Suspense fallback={<CircularProgress aria-label="Loading page" />}><Routes>
+        <Suspense fallback={<LoadingIndicator label="Loading page" />}><Routes>
           <Route index element={<Overview />} />
           <Route path="settings" element={<Features features={features} onChange={setFeatures} />} />
           <Route path="accounts" element={<Accounts />} />
@@ -92,19 +113,33 @@ function DashboardContent({ features, setFeatures }) {
           <Route path="income" element={<IncomeForm onSuccess={refreshData} />} />
           <Route path="expenses" element={<ExpenseForm onSuccess={refreshData} />} />
           <Route path="categories" element={features.categories ? <Overview key="categories" view="categories" /> : <Navigate replace to="/dashboard/settings" />} />
+          <Route path="allocation" element={features.allocation ? <IncomeAllocation /> : <Navigate replace to="/dashboard/settings" />} />
+          <Route path="planned" element={features.planned ? <PlannedExpenses /> : <Navigate replace to="/dashboard/settings" />} />
           <Route path="schedules" element={features.schedules ? <Schedules /> : <Navigate replace to="/dashboard/settings" />} />
           <Route path="budgets" element={features.budgets ? <BudgetList /> : <Navigate replace to="/dashboard/settings" />} />
           <Route path="goals" element={features.goals ? <SavingGoalList /> : <Navigate replace to="/dashboard/settings" />} />
           <Route path="reports" element={features.reports ? <Overview key="report" view="report" /> : <Navigate replace to="/dashboard/settings" />} />
           <Route path="insights" element={features.insights ? <FinancialInsights /> : <Navigate replace to="/dashboard/settings" />} />
           <Route path="achievements" element={features.achievements ? <AchievementsList /> : <Navigate replace to="/dashboard/settings" />} />
+          <Route path="analytics" element={features.analytics ? <Analytics /> : <Navigate replace to="/dashboard/settings" />} />
           <Route path="notifications" element={<NotificationCenter />} />
-          <Route path="profile" element={userData ? <ProfileSection userData={userData} onEditProfile={() => navigate('/dashboard/profile/edit')} /> : loading ? <CircularProgress /> : null} />
-          <Route path="profile/edit" element={userData ? <EditProfileSection userData={userData} onUpdateProfile={async () => { await refreshData(); navigate('/dashboard/profile', { replace: true }); }} onCancel={() => navigate('/dashboard/profile')} /> : loading ? <CircularProgress /> : null} />
+          <Route path="profile" element={userData ? <ProfileSection userData={userData} onEditProfile={() => navigate('/dashboard/profile/edit')} /> : loading ? <LoadingIndicator /> : null} />
+          <Route path="profile/edit" element={userData ? <EditProfileSection userData={userData} onUpdateProfile={async () => { await refreshData(); navigate('/dashboard/profile', { replace: true }); }} onCancel={() => navigate('/dashboard/profile')} /> : loading ? <LoadingIndicator /> : null} />
           <Route path="logout" element={<LogoutSection onCancel={() => navigate('/dashboard')} />} />
           <Route path="*" element={<Navigate replace to="/dashboard" />} />
         </Routes></Suspense>
       </main>
+      <BottomNavigation className="ledger-bottom-nav" aria-label="Primary"
+        value={mobileSection >= 0 ? mobileSection : 4}
+        onChange={(_event, value) => {
+          if (value === 3 || value === 4) { setMobileOpen(true); return; }
+          const [path] = mobileShortcuts[value];
+          navigate(path ? `/dashboard/${path}` : '/dashboard');
+        }}>
+        {mobileShortcuts.map(([, label, Icon]) =>
+          <BottomNavigationAction key={label} label={label} icon={<Icon />} />)}
+        <BottomNavigationAction label="More" icon={<MoreHoriz />} />
+      </BottomNavigation>
     </div>
   </div>;
 }

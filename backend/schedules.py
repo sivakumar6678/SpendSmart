@@ -23,17 +23,85 @@ def next_date(due, frequency, anchor):
     return date(year, month, min(anchor.day, monthrange(year, month)[1]))
 
 
+MODES = ('confirm', 'reminder', 'automatic')
+# Automatic catch-up cap per schedule per load, so a long pause cannot
+# flood entries in one request; remaining due dates process next load.
+AUTOMATIC_CATCHUP_LIMIT = 12
+
+
 def serialize(item):
     return dict(id=item.id, title=item.title, kind=item.kind, amount=item.amount,
                 label=item.label, paymentMethod=item.payment_method, accountId=item.account_id,
-                frequency=item.frequency, nextDue=item.next_due.isoformat(), active=item.active)
+                frequency=item.frequency, nextDue=item.next_due.isoformat(), active=item.active,
+                mode=item.mode, isSubscription=item.is_subscription)
+
+
+def _materialize(item, due, action):
+    """Shared occurrence path (Checkpoint 3.4): compare-and-set advance,
+    occurrence row, optional entry + audit — identical for manual and
+    automatic recording so behaviour cannot diverge. Caller holds the
+    schedule row lock and commits. Returns True if processed now."""
+    existing = ScheduleOccurrence.query.filter_by(schedule_id=item.id, due_date=due).first()
+    if existing:
+        return False
+    following = next_date(due, item.frequency, item.anchor_date)
+    changed = Schedule.query.filter_by(id=item.id, next_due=due, active=True).update(
+        {Schedule.next_due: following}, synchronize_session=False)
+    if changed != 1:
+        return False
+    db.session.add(ScheduleOccurrence(schedule_id=item.id, due_date=due, action=action))
+    if action == 'record':
+        model = Income if item.kind == 'income' else Transaction
+        label = {'source': item.label} if item.kind == 'income' else {'category': item.label}
+        created = model(user_id=item.user_id, account_id=item.account_id, amount=item.amount,
+                        date=due, payment_method=item.payment_method, notes=item.title, **label)
+        db.session.add(created)
+        db.session.flush()
+        from entry_changes import record_change, snapshot
+        record_change(item.user_id, item.kind, created.id, 'create', None,
+                      snapshot(created, item.kind))
+    return True
+
+
+def _process_automatic(user_id):
+    """Materialize due occurrences for automatic schedules (capped)."""
+    today = date.today()
+    items = Schedule.query.filter_by(user_id=user_id, active=True, mode='automatic').all()
+    processed = 0
+    for item in items:
+        item = Schedule.query.filter_by(id=item.id, user_id=user_id).with_for_update().first()
+        if item is None:
+            continue
+        count = 0
+        while item.active and item.next_due <= today and count < AUTOMATIC_CATCHUP_LIMIT:
+            try:
+                if not _materialize(item, item.next_due, 'record'):
+                    break
+            except (OverflowError, ValueError):
+                break
+            count += 1
+            processed += 1
+            db.session.refresh(item)
+    return processed
 
 
 @schedules_bp.get('/schedules')
 @jwt_required()
 def list_schedules():
-    items = Schedule.query.filter_by(user_id=get_jwt_identity()).order_by(Schedule.next_due, Schedule.id).all()
-    return jsonify(schedules=[serialize(item) for item in items], today=date.today().isoformat())
+    user_id = get_jwt_identity()
+    # Automatic schedules materialize their due occurrences on load;
+    # confirm/reminder schedules never create entries here.
+    try:
+        if _process_automatic(user_id):
+            db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+    items = Schedule.query.filter_by(user_id=user_id).order_by(Schedule.next_due, Schedule.id).all()
+    today = date.today()
+    reminders = [item.id for item in items
+                 if item.mode == 'reminder' and item.active and item.next_due <= today]
+    return jsonify(schedules=[serialize(item) for item in items], today=today.isoformat(),
+                   reminderScheduleIds=reminders)
 
 
 @schedules_bp.post('/schedules')
@@ -48,6 +116,14 @@ def create_schedule():
                 raise ValueError('Enter a title, category or source, and payment method')
         if data.get('kind') not in ('income', 'expense') or data.get('frequency') not in ('weekly', 'monthly', 'yearly'):
             raise ValueError('Choose a valid type and frequency')
+        mode = data.get('mode', 'confirm')
+        if mode not in MODES:
+            raise ValueError('Choose confirm, reminder, or automatic recording')
+        is_subscription = data.get('isSubscription', False)
+        if type(is_subscription) is not bool:
+            raise ValueError('Subscription flag must be true or false')
+        if is_subscription and data.get('kind') != 'expense':
+            raise ValueError('Only expense schedules can be subscriptions')
         due = date.fromisoformat(data.get('nextDue', ''))
         if due.year > 9997:
             raise ValueError('Choose a date before year 9998')
@@ -55,7 +131,8 @@ def create_schedule():
                         kind=data['kind'], amount=positive_amount(data.get('amount')),
                         label=data['label'].strip(), payment_method=data['paymentMethod'].strip(),
                         account_id=owned_account_id(get_jwt_identity(), data.get('accountId')),
-                        frequency=data['frequency'], anchor_date=due, next_due=due, active=True)
+                        frequency=data['frequency'], anchor_date=due, next_due=due, active=True,
+                        mode=mode, is_subscription=is_subscription)
     except (TypeError, ValueError) as error:
         return jsonify(error=str(error)), 400
     db.session.add(item)
@@ -68,9 +145,24 @@ def create_schedule():
 def pause_schedule(schedule_id):
     item = Schedule.query.filter_by(id=schedule_id, user_id=get_jwt_identity()).with_for_update().first_or_404()
     data = request.get_json()
-    if not isinstance(data, dict) or type(data.get('active')) is not bool:
-        return jsonify(error='Supply an active status'), 400
-    item.active = data['active']
+    if not isinstance(data, dict):
+        return jsonify(error='Expected a schedule update'), 400
+    if 'active' in data:
+        if type(data.get('active')) is not bool:
+            return jsonify(error='Supply an active status'), 400
+        item.active = data['active']
+    if 'mode' in data:
+        if data.get('mode') not in MODES:
+            return jsonify(error='Choose confirm, reminder, or automatic recording'), 400
+        item.mode = data['mode']
+    if 'isSubscription' in data:
+        if type(data.get('isSubscription')) is not bool:
+            return jsonify(error='Subscription flag must be true or false'), 400
+        if data['isSubscription'] and item.kind != 'expense':
+            return jsonify(error='Only expense schedules can be subscriptions'), 400
+        item.is_subscription = data['isSubscription']
+    if not any(key in data for key in ('active', 'mode', 'isSubscription')):
+        return jsonify(error='Supply an active status, mode, or subscription flag'), 400
     db.session.commit()
     return jsonify(serialize(item))
 
@@ -96,18 +188,9 @@ def process_occurrence(schedule_id):
     except (ValueError, OverflowError):
         return jsonify(error='The schedule has reached its supported date limit'), 400
 
-    # Compare-and-set also prevents stale requests on databases without row locks.
-    changed = Schedule.query.filter_by(id=item.id, next_due=due, active=True).update(
-        {Schedule.next_due: following}, synchronize_session=False)
-    if changed != 1:
+    if not _materialize(item, due, data['action']):
         db.session.rollback()
         return jsonify(error='Schedule changed. Refresh and try again.'), 409
-    db.session.add(ScheduleOccurrence(schedule_id=item.id, due_date=due, action=data['action']))
-    if data['action'] == 'record':
-        model = Income if item.kind == 'income' else Transaction
-        label = {'source': item.label} if item.kind == 'income' else {'category': item.label}
-        db.session.add(model(user_id=item.user_id, account_id=item.account_id, amount=item.amount,
-                             date=due, payment_method=item.payment_method, notes=item.title, **label))
     try:
         db.session.commit()
     except IntegrityError:

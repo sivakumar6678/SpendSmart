@@ -1,6 +1,7 @@
 /**
  * Utility functions for data processing in the dashboard
  */
+import { sumMoney } from '../workspace/money';
 
 /**
  * Aggregates income data by category
@@ -26,7 +27,7 @@ export const aggregateIncomeByCategory = (incomeData) => {
 
   incomeData?.recentIncome.forEach((income) => {
     if (income.source && Object.hasOwn(categoryTotals, income.source)) {
-      categoryTotals[income.source] += income.amount;
+      categoryTotals[income.source] = sumMoney(categoryTotals[income.source], income.amount);
     }
   });
 
@@ -57,7 +58,7 @@ export const aggregateExpensesByCategory = (expenseData) => {
 
   expenseData?.recentExpenses.forEach((expense) => {
     if (expense.category && Object.hasOwn(categoryTotals, expense.category)) {
-      categoryTotals[expense.category] += expense.amount;
+      categoryTotals[expense.category] = sumMoney(categoryTotals[expense.category], expense.amount);
     }
   });
 

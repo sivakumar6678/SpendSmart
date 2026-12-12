@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
+  Alert,
   Box,
   Typography,
   Paper,
@@ -10,9 +11,13 @@ import {
   CardContent,
   CardActions,
   LinearProgress,
+  MenuItem,
+  TextField,
   Tooltip,
   Chip
 } from '@mui/material';
+import { apiService } from '../../../services/api';
+import LoadingIndicator from '../common/LoadingIndicator';
 import { 
   Add as AddIcon, 
   Edit as EditIcon, 
@@ -21,6 +26,7 @@ import {
   AccessTime as AccessTimeIcon
 } from '@mui/icons-material';
 import { useAppContext } from '../../context/dashboardContext';
+import { formatMoney, moneyValue } from '../../workspace/money';
 import SavingGoalForm from './SavingGoalForm';
 import DeleteConfirmDialog from '../common/DeleteConfirmDialog';
 
@@ -30,6 +36,19 @@ const SavingGoalList = () => {
   const [selectedGoal, setSelectedGoal] = useState(null);
   const [openDeleteDialog, setOpenDeleteDialog] = useState(false);
   const [goalToDelete, setGoalToDelete] = useState(null);
+  // Checkpoint 3.3: emergency-fund coverage calculator (read-only).
+  const [coverage, setCoverage] = useState(null);
+  const [coverageError, setCoverageError] = useState('');
+  const [targetMonths, setTargetMonths] = useState(6);
+  const loadCoverage = useCallback(async months => {
+    try {
+      setCoverage(await apiService.get(`/emergency-fund/coverage?targetMonths=${months}`));
+      setCoverageError('');
+    } catch (coverageLoadError) {
+      setCoverageError(coverageLoadError.message);
+    }
+  }, []);
+  useEffect(() => { loadCoverage(targetMonths); }, [loadCoverage, targetMonths]);
 
   const handleEdit = (goal) => {
     setSelectedGoal(goal);
@@ -95,6 +114,34 @@ const SavingGoalList = () => {
         </Button>
       </Box>
 
+      <Paper sx={{ p: 3, mb: 3 }}>
+        <Typography variant="h6" component="h3" gutterBottom>Emergency fund coverage</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Essential spend (Bills, utilities, rent/housing, health, transport, education, insurance, food)
+          averaged over the last 3 complete months, compared with emergency savings you already hold.
+          This is a calculator only — it never changes amounts.
+        </Typography>
+        <TextField select size="small" label="Target months of cover" value={targetMonths}
+          onChange={event => setTargetMonths(Number(event.target.value))} sx={{ minWidth: 180, mb: 2 }}>
+          {[3, 6, 9, 12].map(months => <MenuItem key={months} value={months}>{months} months</MenuItem>)}
+        </TextField>
+        {coverageError && <Alert severity="error">{coverageError}</Alert>}
+        {!coverage && !coverageError && <LoadingIndicator label="Calculating coverage…" />}
+        {coverage && <Box sx={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          <Box><Typography variant="body2" color="text.secondary">Average essential / month</Typography>
+            <Typography variant="h6">{formatMoney(coverage.averageMonthlyEssential)}</Typography></Box>
+          <Box><Typography variant="body2" color="text.secondary">Target ({coverage.targetMonths} months)</Typography>
+            <Typography variant="h6">{formatMoney(coverage.targetAmount)}</Typography></Box>
+          <Box><Typography variant="body2" color="text.secondary">You currently hold</Typography>
+            <Typography variant="h6">{formatMoney(coverage.currentEmergencySavings)}</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {formatMoney(coverage.goalCurrent)} in emergency goals · {formatMoney(coverage.savingsAccountBalances)} in savings accounts · {formatMoney(coverage.pocketReservedOnSavings)} pocket reserves
+            </Typography></Box>
+          <Box><Typography variant="body2" color="text.secondary">Coverage / gap</Typography>
+            <Typography variant="h6">{coverage.monthsCovered} months · gap {formatMoney(coverage.gapAmount)}</Typography></Box>
+        </Box>}
+      </Paper>
+
       {savingGoals.length === 0 ? (
         <Paper sx={{ p: 3, textAlign: 'center' }}>
           <Typography variant="body1" color="textSecondary">
@@ -113,7 +160,7 @@ const SavingGoalList = () => {
       ) : (
         <Grid container spacing={3}>
           {savingGoals.map((goal) => {
-            const progressPercentage = (goal.current_amount / goal.target_amount) * 100;
+            const progressPercentage = moneyValue(goal.target_amount) > 0 ? (moneyValue(goal.current_amount) / moneyValue(goal.target_amount)) * 100 : 0;
             const daysRemaining = calculateDaysRemaining(goal.target_date);
             
             // Determine progress color
@@ -154,6 +201,16 @@ const SavingGoalList = () => {
                     <Typography variant="h6" component="h3" gutterBottom>
                       {goal.title}
                     </Typography>
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1 }}>
+                      <Chip size="small" label={`Priority ${goal.priority ?? 3}`} variant="outlined" />
+                      {goal.kind === 'emergency_fund' && <Chip size="small" color="info" label="Emergency fund" />}
+                      {goal.pocket_id && <Chip size="small" variant="outlined" label="Pocket linked" />}
+                    </Box>
+                    {!goal.completed && moneyValue(goal.suggested_monthly) > 0 && (
+                      <Typography variant="body2" color="text.secondary">
+                        Plan: {formatMoney(goal.suggested_monthly)}/month · {goal.months_remaining} month(s) left · {formatMoney(goal.remaining_amount)} to go
+                      </Typography>
+                    )}
                     
                     <Box sx={{ mt: 2, mb: 1 }}>
                       <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
@@ -178,7 +235,7 @@ const SavingGoalList = () => {
                           Saved
                         </Typography>
                         <Typography variant="body1" fontWeight="medium">
-                          ₹{goal.current_amount.toFixed(2)}
+                          {formatMoney(goal.current_amount)}
                         </Typography>
                       </Box>
                       <Box>
@@ -186,7 +243,7 @@ const SavingGoalList = () => {
                           Target
                         </Typography>
                         <Typography variant="body1" fontWeight="medium" align="right">
-                          ₹{goal.target_amount.toFixed(2)}
+                          {formatMoney(goal.target_amount)}
                         </Typography>
                       </Box>
                     </Box>

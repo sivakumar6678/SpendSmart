@@ -1,6 +1,15 @@
 import { createTheme } from '@mui/material/styles';
 
+// Checkpoint 1D.1 — shared responsive breakpoints.
+// Shell: >920px desktop sidebar; <=920px mobile bottom navigation +
+// top-bar drawer toggle (see Dashboard.css). Component grids collapse
+// at 700px/600px. Keep CSS media queries in sync with these values.
+export const breakpoints = {
+    values: { xs: 0, sm: 600, md: 920, lg: 1200, xl: 1536 },
+};
+
 const theme = createTheme({
+    breakpoints,
     palette: {
         mode: 'light',
         primary: {

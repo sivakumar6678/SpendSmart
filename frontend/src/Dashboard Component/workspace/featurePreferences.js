@@ -1,6 +1,7 @@
 export const optionalFeatures = {
   schedules: 'Recurring entries', categories: 'Category charts', budgets: 'Budgets', goals: 'Savings goals',
-  reports: 'Monthly reports', insights: 'Insights', achievements: 'Achievements',
+  reports: 'Monthly reports', insights: 'Insights', achievements: 'Achievements', allocation: 'Income allocation',
+  planned: 'Planned expenses & calendar', analytics: 'Analytics',
 };
 export function readFeatures() {
   try {

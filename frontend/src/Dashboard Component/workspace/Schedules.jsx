@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField } from '@mui/material';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, Switch, TextField } from '@mui/material';
 import { apiService } from '../../services/api';
 import { useAppContext } from '../context/dashboardContext';
 import AccountSelect from './AccountSelect';
 import { localDate, money } from './ledger';
+import LoadingIndicator from '../components/common/LoadingIndicator';
+import EmptyState from '../components/common/EmptyState';
 
 export default function Schedules() {
   const { refreshData } = useAppContext();
@@ -12,6 +14,7 @@ export default function Schedules() {
   const [form, setForm] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [pending, setPending] = useState(false);
+  const [subscriptionsOnly, setSubscriptionsOnly] = useState(false);
   const load = useCallback(async () => {
     try { setData(await apiService.get('/schedules')); }
     catch (error) { setError(error.message); }
@@ -50,25 +53,35 @@ export default function Schedules() {
   const change = event => setForm(old => ({ ...old, [event.target.name]: event.target.value }));
   return <>
     <header className="ledger-heading"><div><h1>Recurring entries</h1><p>Review due bills and income, then record or skip each occurrence.</p></div>
-      <Button variant="contained" onClick={() => { setError(''); setForm({ title: '', kind: 'expense', label: '', amount: '', paymentMethod: 'Cash', accountId: '', frequency: 'monthly', nextDue: localDate() }); }}>Add schedule</Button>
+      <Button variant="contained" onClick={() => { setError(''); setForm({ title: '', kind: 'expense', label: '', amount: '', paymentMethod: 'Cash', accountId: '', frequency: 'monthly', nextDue: localDate(), mode: 'confirm', isSubscription: false }); }}>Add schedule</Button>
     </header>
     {error && !form && !confirm && <Alert severity="error">{error}</Alert>}
-    {!data && !error && <p role="status">Loading schedules…</p>}
-    {data && <section className="ledger-panel">
-      {!data.schedules.length && <p>No schedules yet. Add rent, a subscription, or recurring income.</p>}
-      {data.schedules.map(item => <div className="ledger-row" key={item.id}>
+    {!data && !error && <LoadingIndicator label="Loading schedules…" />}
+    {data && <>
+      <div className="ledger-controls" style={{ marginBottom: 16 }}>
+        <FormControlLabel label="Subscriptions only"
+          control={<Switch checked={subscriptionsOnly} onChange={e => setSubscriptionsOnly(e.target.checked)} />} />
+      </div>
+      {data.reminderScheduleIds?.length > 0 && <Alert severity="info" sx={{ mb: 2 }}>
+        {data.reminderScheduleIds.length} reminder(s) due — record or skip them below. Reminders never record automatically.
+      </Alert>}
+      <section className="ledger-panel">
+      {!data.schedules.length && <EmptyState message="No schedules yet. Add rent, a subscription, or recurring income." />}
+      {data.schedules.filter(item => !subscriptionsOnly || item.isSubscription).map(item => <div className="ledger-row" key={item.id}>
         <span className={`ledger-row-icon ${item.kind}`}>{item.kind === 'income' ? '+' : '−'}</span>
-        <span><strong>{item.title}</strong><small>{item.frequency} · {item.nextDue} · {item.active ? (item.nextDue <= data.today ? 'Due' : 'Upcoming') : 'Paused'}</small><small>{item.label} · {item.paymentMethod}</small></span>
+        <span><strong>{item.title}</strong><small>{item.frequency} · {item.nextDue} · {item.mode === 'automatic' ? 'Automatic' : item.mode === 'reminder' ? 'Reminder' : 'Confirm first'} · {item.isSubscription ? 'Subscription · ' : ''}{item.active ? (item.nextDue <= data.today ? 'Due' : 'Upcoming') : 'Paused'}</small><small>{item.label} · {item.paymentMethod}</small></span>
         <strong>{money.format(item.amount)}</strong>
         <div className="ledger-controls">
-          {item.active && item.nextDue <= data.today && <>
+          {item.active && item.nextDue <= data.today && item.mode !== 'automatic' && <>
             <Button disabled={pending} onClick={() => { setError(''); setConfirm({ item, action: 'record' }); }}>Record</Button>
             <Button disabled={pending} onClick={() => { setError(''); setConfirm({ item, action: 'skip' }); }}>Skip</Button>
           </>}
           <Button disabled={pending} onClick={() => { setError(''); setConfirm({ item, action: item.active ? 'pause' : 'resume' }); }}>{item.active ? 'Pause' : 'Resume'}</Button>
         </div>
       </div>)}
-    </section>}
+      {subscriptionsOnly && data.schedules.some(item => item.isSubscription) && !data.schedules.filter(item => item.isSubscription).length && <EmptyState message="No subscriptions yet." />}
+      </section>
+    </>}
     <Dialog open={Boolean(form)} onClose={() => !pending && setForm(null)} fullWidth maxWidth="sm">
       {form && <form onSubmit={save}><DialogTitle>Add recurring entry</DialogTitle><DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
         {error && <Alert severity="error">{error}</Alert>}
@@ -82,6 +95,14 @@ export default function Schedules() {
           {['weekly', 'monthly', 'yearly'].map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}
         </TextField>
         <TextField required type="date" label="First due date" name="nextDue" value={form.nextDue} onChange={change} InputLabelProps={{ shrink: true }} />
+        <TextField select label="Recording mode" name="mode" value={form.mode || 'confirm'} onChange={change}
+          helperText="Automatic records due entries when this page loads. Reminder only highlights due items.">
+          <MenuItem value="confirm">Confirm first (manual)</MenuItem>
+          <MenuItem value="reminder">Reminder only</MenuItem>
+          <MenuItem value="automatic">Automatic</MenuItem>
+        </TextField>
+        {form.kind === 'expense' && <FormControlLabel label="Subscription"
+          control={<Switch checked={Boolean(form.isSubscription)} onChange={e => setForm(old => ({ ...old, isSubscription: e.target.checked }))} />} />}
       </Stack></DialogContent><DialogActions><Button disabled={pending} onClick={() => setForm(null)}>Cancel</Button><Button disabled={pending} type="submit" variant="contained">Save schedule</Button></DialogActions></form>}
     </Dialog>
     <Dialog open={Boolean(confirm)} onClose={() => !pending && setConfirm(null)} fullWidth maxWidth="xs">

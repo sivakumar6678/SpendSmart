@@ -20,6 +20,7 @@ import {
   Search as SearchIcon
 } from '@mui/icons-material';
 import { useAppContext } from '../../context/dashboardContext';
+import { expenseCategories, incomeSources } from '../../utils/categoryOptions';
 
 const AdvancedFilters = ({ type = 'expense', onFilterResults, onClear }) => {
   const { filterTransactions, filterIncomes } = useAppContext();
@@ -81,28 +82,6 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults, onClear }) => {
       setLoading(false);
     }
   };
-
-  const expenseCategories = [
-    'Food',
-    'Transport',
-    'Entertainment',
-    'Shopping',
-    'Bills',
-    'Health',
-    'Education',
-    'Others'
-  ];
-
-  const incomeSources = [
-    'Salary',
-    'Freelance',
-    'Investments',
-    'Business',
-    'Gift',
-    'Bonus',
-    'From Person',
-    'Other'
-  ];
 
   const paymentMethods = [
     'Cash',

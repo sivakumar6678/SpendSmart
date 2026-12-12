@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import PropTypes from 'prop-types';
-import { Alert, Button, CircularProgress, MenuItem, TextField } from '@mui/material';
+import { Alert, Button, MenuItem, TextField } from '@mui/material';
 import { ArrowDownward, ArrowUpward, DownloadOutlined, East, PaymentsOutlined, WalletOutlined } from '@mui/icons-material';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { localDate, money } from './ledger';
+import { moneyValue } from './money';
 import CategoryCharts from './CategoryCharts';
 import NoteDeck from '../../NoteDeck';
+import LoadingIndicator from '../components/common/LoadingIndicator';
+import EmptyState from '../components/common/EmptyState';
 
 function Breakdown({ title, items, total }) {
   return <section className="ledger-panel">
@@ -14,11 +17,11 @@ function Breakdown({ title, items, total }) {
     {items.length === 0 && <p className="ledger-muted">No spending in this period.</p>}
     {items.map(({ label, amount }) => <div className="ledger-breakdown" key={label}>
       <div><span>{label}</span><strong>{money.format(amount)}</strong></div>
-      <div className="ledger-track"><div style={{ width: `${total > 0 ? Math.min(100, amount / total * 100) : 0}%` }} /></div>
+      <div className="ledger-track"><div style={{ width: `${moneyValue(total) > 0 ? Math.min(100, moneyValue(amount) / moneyValue(total) * 100) : 0}%` }} /></div>
     </div>)}
   </section>;
 }
-Breakdown.propTypes = { title: PropTypes.string.isRequired, items: PropTypes.array.isRequired, total: PropTypes.number.isRequired };
+Breakdown.propTypes = { title: PropTypes.string.isRequired, items: PropTypes.array.isRequired, total: PropTypes.oneOfType([PropTypes.number, PropTypes.string]).isRequired };
 
 export default function Overview({ view = 'overview' }) {
   const report = view === 'report';
@@ -96,7 +99,7 @@ export default function Overview({ view = 'overview' }) {
       </div>
     </header>
     {error && <Alert severity="error">{error}</Alert>}
-    {!data && !error && <CircularProgress size={24} aria-label="Loading monthly totals" />}
+    {!data && !error && <LoadingIndicator label="Loading monthly totals" />}
     {data && <>
       {!showCategories && <div className="ledger-metrics">
         <section className="ledger-panel ledger-balance"><WalletOutlined /><h2>Net balance</h2><strong>{money.format(data.netBalance)}</strong><p>{monthLabel.format(new Date(year, month - 1, 1))}</p></section>
@@ -113,11 +116,11 @@ export default function Overview({ view = 'overview' }) {
       </div>}
       {showOverview && <section className="ledger-panel">
         <h2>Recent activity</h2>
-        {data.recent.length === 0 && <p className="ledger-muted">No transactions in this period.</p>}
+        {data.recent.length === 0 && <EmptyState message="No transactions in this period." />}
         {data.recent.map(row => <Link className="ledger-row" to={`/dashboard/${row.type === 'income' ? 'income' : 'expenses'}?entry=${row.id}`} key={`${row.type}-${row.id}`}>
           <span className={`ledger-row-icon ${row.type}`}>{row.type === 'income' ? <ArrowUpward /> : <ArrowDownward />}</span>
-          <span><strong>{row.label}</strong><small>{row.date === localDate() ? 'Today' : row.date} · {row.paymentMethod}</small></span>
-          <strong>{row.type === 'income' ? '+' : '−'}{money.format(row.amount)}</strong>
+          <span><strong>{row.label}{row.type === 'refund' ? ' (refund)' : ''}</strong><small>{row.date === localDate() ? 'Today' : row.date} · {row.paymentMethod}</small></span>
+          <strong>{row.type === 'income' ? '+' : row.type === 'refund' ? '+' : '−'}{money.format(Math.abs(moneyValue(row.amount)))}</strong>
           <East fontSize="small" />
         </Link>)}
       </section>}

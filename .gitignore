@@ -1,6 +1,7 @@
 # Ignore virtual environment
 .env
-.env.phase1a
+.env.*
+!.env.example
 venv
 .venv/
 __pycache__/
@@ -12,13 +13,23 @@ __pycache__/
 # Windows batch files (use start.sh instead)
 *.bat
 
-# IDE
+# IDE / AI tooling (local settings may hold secrets or machine-specific state)
 .vscode/
 .idea/
+.claude/
+.qoder/
 *.swp
 *.swo
 *~
 
+# Test / runtime artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+backend/migrations/versions
 # OS
 .DS_Store
 Thumbs.db

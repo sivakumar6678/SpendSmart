@@ -13,6 +13,22 @@ PAGE_SIZE = 25
 
 
 def entry_rows(model, kind, label, user_id):
+    if model is Transaction:
+        # Checkpoint 2.3: refunds surface as type 'refund' with negative
+        # signed amount; ordinary expenses stay type 'expense'.
+        from sqlalchemy import case
+        row_type = case((Transaction.refund_of.isnot(None), literal('refund')),
+                        else_=literal('expense'))
+        signed = case((Transaction.refund_of.isnot(None), -Transaction.amount),
+                      else_=Transaction.amount)
+        return select(
+            row_type.label('type'), model.id.label('id'), model.date.label('date'),
+            label.label('label'), signed.label('amount'), model.notes.label('notes'),
+            model.payment_method.label('paymentMethod'), Account.name.label('account'),
+            literal(None).label('destination'),
+        ).select_from(model).outerjoin(
+            Account, (Account.id == model.account_id) & (Account.user_id == model.user_id)
+        ).where(model.user_id == user_id)
     return select(
         literal(kind).label('type'), model.id.label('id'), model.date.label('date'),
         label.label('label'), model.amount.label('amount'), model.notes.label('notes'),
@@ -52,7 +68,7 @@ def transaction_history():
             raise ValueError
     except ValueError:
         return jsonify(error='Enter a valid date range and page'), 400
-    if not 1 <= page <= 100_000 or len(term) > 100 or kind not in ('', 'income', 'expense', 'transfer'):
+    if not 1 <= page <= 100_000 or len(term) > 100 or kind not in ('', 'income', 'expense', 'transfer', 'refund'):
         return jsonify(error='Invalid transaction history filters'), 400
 
     sources = {
@@ -60,7 +76,17 @@ def transaction_history():
         'expense': entry_rows(Transaction, 'expense', Transaction.category, user_id),
         'transfer': transfer_rows(user_id),
     }
-    rows = (sources[kind] if kind else union_all(*sources.values())).subquery()
+    if kind == 'expense':
+        selected = sources['expense'].where(Transaction.refund_of.is_(None))
+    elif kind == 'refund':
+        selected = sources['expense'].where(Transaction.refund_of.isnot(None))
+    elif kind == 'income':
+        selected = sources['income']
+    elif kind == 'transfer':
+        selected = sources['transfer']
+    else:
+        selected = union_all(*sources.values())
+    rows = selected.subquery()
     query = select(rows)
     if start:
         query = query.where(rows.c.date >= start)

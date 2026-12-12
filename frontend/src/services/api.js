@@ -139,6 +139,7 @@ class ApiService {
     add: (data) => this.post('/budgets', data),
     update: (id, data) => this.put(`/budgets/${id}`, data),
     delete: (id) => this.delete(`/budgets/${id}`),
+    rollover: (id, data = {}) => this.post(`/budgets/${id}/rollover`, data),
     getAnalysis: () => this.post('/budget-analysis', {}),
   };
 
@@ -159,6 +160,37 @@ class ApiService {
   // Achievements endpoints
   achievement = {
     getAll: () => this.post('/achievements', {}),
+  };
+
+  // Income allocation endpoints (Checkpoint 3.1)
+  allocation = {
+    templates: () => this.get('/allocation-templates'),
+    addTemplate: (data) => this.post('/allocation-templates', data),
+    updateTemplate: (id, data) => this.put(`/allocation-templates/${id}`, data),
+    deleteTemplate: (id) => this.delete(`/allocation-templates/${id}`),
+    list: () => this.get('/income-allocations'),
+    preview: (data) => this.post('/income-allocations/preview', data),
+    create: (data) => this.post('/income-allocations', data),
+    update: (id, data) => this.put(`/income-allocations/${id}`, data),
+    approve: (id) => this.post(`/income-allocations/${id}/approve`, {}),
+    reject: (id) => this.post(`/income-allocations/${id}/reject`, {}),
+    delete: (id) => this.delete(`/income-allocations/${id}`),
+  };
+
+  // Planned expenses + calendar (Checkpoint 3.5)
+  planned = {
+    list: (status = '') => this.get(`/planned-expenses${status ? `?status=${status}` : ''}`),
+    add: (data) => this.post('/planned-expenses', data),
+    update: (id, data) => this.put(`/planned-expenses/${id}`, data),
+    confirm: (id) => this.post(`/planned-expenses/${id}/confirm`, {}),
+    cancel: (id) => this.post(`/planned-expenses/${id}/cancel`, {}),
+    delete: (id) => this.delete(`/planned-expenses/${id}`),
+    calendar: (month, year) => this.get(`/calendar?month=${month}&year=${year}`),
+  };
+
+  // Analytics aggregates (Checkpoint 4.1)
+  analytics = {
+    get: (query) => this.get(`/analytics?${query}`),
   };
 
   // Insights endpoints

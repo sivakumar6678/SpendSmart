@@ -1,5 +1,5 @@
 import PropTypes from 'prop-types';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -7,10 +7,13 @@ import {
   DialogActions,
   Button,
   TextField,
+  MenuItem,
   Typography,
   Box
 } from '@mui/material';
+import { apiService } from '../../../services/api';
 import { useAppContext } from '../../context/dashboardContext';
+import { moneyValue } from '../../workspace/money';
 
 
 const SavingGoalForm = ({ open, onClose, goal = null }) => {
@@ -20,8 +23,20 @@ const SavingGoalForm = ({ open, onClose, goal = null }) => {
     title: goal?.title || '',
     target_amount: goal?.target_amount || '',
     current_amount: goal?.current_amount || '0',
-    target_date: goal?.target_date || defaultDate
+    target_date: goal?.target_date || defaultDate,
+    priority: goal?.priority ?? 3,
+    pocketId: goal?.pocket_id ?? '',
+    kind: goal?.kind || 'goal'
   });
+  const [pockets, setPockets] = useState([]);
+  useEffect(() => {
+    if (!open) return undefined;
+    let active = true;
+    apiService.get('/savings-pockets')
+      .then(data => { if (active) setPockets(data.pockets || []); })
+      .catch(() => { if (active) setPockets([]); });
+    return () => { active = false; };
+  }, [open]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -43,15 +58,15 @@ const SavingGoalForm = ({ open, onClose, goal = null }) => {
         throw new Error('Please enter a title for your goal');
       }
 
-      if (!formData.target_amount || isNaN(formData.target_amount) || parseFloat(formData.target_amount) <= 0) {
+      if (!formData.target_amount || isNaN(moneyValue(formData.target_amount)) || moneyValue(formData.target_amount) <= 0) {
         throw new Error('Please enter a valid target amount');
       }
 
-      if (parseFloat(formData.current_amount) < 0) {
+      if (moneyValue(formData.current_amount) < 0) {
         throw new Error('Current amount cannot be negative');
       }
 
-      if (parseFloat(formData.current_amount) > parseFloat(formData.target_amount)) {
+      if (moneyValue(formData.current_amount) > moneyValue(formData.target_amount)) {
         throw new Error('Current amount cannot be greater than target amount');
       }
 
@@ -61,9 +76,12 @@ const SavingGoalForm = ({ open, onClose, goal = null }) => {
 
       const goalData = {
         ...formData,
-        target_amount: parseFloat(formData.target_amount),
-        current_amount: parseFloat(formData.current_amount),
-        target_date: formData.target_date // Already in YYYY-MM-DD format
+        target_amount: String(formData.target_amount),
+        current_amount: String(formData.current_amount),
+        target_date: formData.target_date, // Already in YYYY-MM-DD format
+        priority: Number(formData.priority),
+        pocketId: formData.pocketId ? Number(formData.pocketId) : null,
+        kind: formData.kind
       };
 
       if (goal) {
@@ -137,6 +155,46 @@ const SavingGoalForm = ({ open, onClose, goal = null }) => {
             InputLabelProps={{ shrink: true }}
           />
 
+          <TextField
+            margin="normal"
+            select
+            fullWidth
+            label="Priority"
+            name="priority"
+            value={formData.priority}
+            onChange={handleChange}
+            helperText="1 is highest. Lists sort by priority, then deadline."
+          >
+            {[1, 2, 3, 4, 5].map(level => <MenuItem key={level} value={level}>{level}</MenuItem>)}
+          </TextField>
+
+          <TextField
+            margin="normal"
+            select
+            fullWidth
+            label="Goal type"
+            name="kind"
+            value={formData.kind}
+            onChange={handleChange}
+          >
+            <MenuItem value="goal">Saving goal</MenuItem>
+            <MenuItem value="emergency_fund">Emergency fund</MenuItem>
+          </TextField>
+
+          <TextField
+            margin="normal"
+            select
+            fullWidth
+            label="Linked pocket (optional)"
+            name="pocketId"
+            value={formData.pocketId}
+            onChange={handleChange}
+            helperText="Allocation contributions to this goal also reserve money in this pocket."
+          >
+            <MenuItem value="">None</MenuItem>
+            {pockets.map(pocket => <MenuItem key={pocket.id} value={pocket.id}>{pocket.name}</MenuItem>)}
+          </TextField>
+
           {error && (
             <Typography color="error" variant="body2" sx={{ mt: 2 }}>
               {error}
@@ -162,7 +220,7 @@ const SavingGoalForm = ({ open, onClose, goal = null }) => {
 SavingGoalForm.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
-  goal: PropTypes.shape({ id: PropTypes.number, title: PropTypes.string, target_amount: PropTypes.number, current_amount: PropTypes.number, target_date: PropTypes.string }),
+  goal: PropTypes.shape({ id: PropTypes.number, title: PropTypes.string, target_amount: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), current_amount: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), target_date: PropTypes.string, priority: PropTypes.number, pocket_id: PropTypes.number, kind: PropTypes.string }),
 };
 
 export default SavingGoalForm;

@@ -1,4 +1,5 @@
 import { useAppContext } from '../../context/dashboardContext';
+import { moneyValue, sumMoney } from '../../workspace/money';
 import {
     Box,
     Typography,
@@ -34,8 +35,8 @@ function CategoriesSection() {
     let totalExpenses = 0;
     expenses.forEach((exp) => {
         const cat = exp.category || 'Other';
-        expenseByCategory[cat] = (expenseByCategory[cat] || 0) + exp.amount;
-        totalExpenses += exp.amount;
+        expenseByCategory[cat] = sumMoney(expenseByCategory[cat] || 0, exp.amount);
+        totalExpenses = sumMoney(totalExpenses, exp.amount);
     });
 
     const expenseCategories = Object.keys(expenseByCategory).sort(
@@ -47,8 +48,8 @@ function CategoriesSection() {
     let totalIncome = 0;
     incomes.forEach((inc) => {
         const src = inc.source || 'Other';
-        incomeBySource[src] = (incomeBySource[src] || 0) + inc.amount;
-        totalIncome += inc.amount;
+        incomeBySource[src] = sumMoney(incomeBySource[src] || 0, inc.amount);
+        totalIncome = sumMoney(totalIncome, inc.amount);
     });
 
     const incomeSources = Object.keys(incomeBySource).sort(
@@ -174,7 +175,7 @@ function CategoriesSection() {
                         </Typography>
                         {expenseCategories.map((cat, index) => {
                             const amount = expenseByCategory[cat];
-                            const percentage = totalExpenses > 0 ? (amount / totalExpenses) * 100 : 0;
+                            const percentage = totalExpenses > 0 ? (moneyValue(amount) / totalExpenses) * 100 : 0;
                             return (
                                 <Box key={cat} sx={{ mb: 2 }}>
                                     <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
@@ -193,7 +194,7 @@ function CategoriesSection() {
                                         </Box>
                                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                                             <Typography variant="body2" fontWeight="600">
-                                                ₹{amount.toFixed(2)}
+                                                ₹{moneyValue(amount).toFixed(2)}
                                             </Typography>
                                             <Chip
                                                 label={`${percentage.toFixed(1)}%`}
@@ -247,7 +248,7 @@ function CategoriesSection() {
                         </Typography>
                         {incomeSources.map((src, index) => {
                             const amount = incomeBySource[src];
-                            const percentage = totalIncome > 0 ? (amount / totalIncome) * 100 : 0;
+                            const percentage = totalIncome > 0 ? (moneyValue(amount) / totalIncome) * 100 : 0;
                             return (
                                 <Box key={src} sx={{ mb: 2 }}>
                                     <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
@@ -266,7 +267,7 @@ function CategoriesSection() {
                                         </Box>
                                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                                             <Typography variant="body2" fontWeight="600">
-                                                ₹{amount.toFixed(2)}
+                                                ₹{moneyValue(amount).toFixed(2)}
                                             </Typography>
                                             <Chip
                                                 label={`${percentage.toFixed(1)}%`}

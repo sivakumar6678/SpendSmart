@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Alert,
   Box,
   Typography,
   Paper,
@@ -21,11 +22,14 @@ import {
 } from '@mui/material';
 import { Edit as EditIcon, Delete as DeleteIcon, Add as AddIcon } from '@mui/icons-material';
 import { useAppContext } from '../../context/dashboardContext';
+import { formatMoney, moneyValue } from '../../workspace/money';
 import BudgetForm from './BudgetForm';
 import DeleteConfirmDialog from '../common/DeleteConfirmDialog';
 
 const BudgetList = () => {
-  const { budgets, budgetAnalysis, deleteBudget } = useAppContext();
+  const { budgets, budgetAnalysis, deleteBudget, rolloverBudget } = useAppContext();
+  const [rolloverError, setRolloverError] = useState('');
+  const [rollingId, setRollingId] = useState(0);
   const [openForm, setOpenForm] = useState(false);
   const [selectedBudget, setSelectedBudget] = useState(null);
   const [openDeleteDialog, setOpenDeleteDialog] = useState(false);
@@ -41,6 +45,18 @@ const BudgetList = () => {
   const handleDelete = (budget) => {
     setBudgetToDelete(budget);
     setOpenDeleteDialog(true);
+  };
+
+  const handleRollover = async (budget) => {
+    setRolloverError('');
+    setRollingId(budget.id);
+    try {
+      await rolloverBudget(budget.id);
+    } catch (error) {
+      setRolloverError(error.message);
+    } finally {
+      setRollingId(0);
+    }
   };
 
   const confirmDelete = async () => {
@@ -147,6 +163,7 @@ const BudgetList = () => {
         </Grid>
       </Grid>
 
+      {rolloverError && <Alert severity="error" sx={{ mb: 2 }}>{rolloverError}</Alert>}
       {filteredBudgets.length === 0 ? (
         <Paper sx={{ p: 3, textAlign: 'center' }}>
           <Typography variant="body1" color="textSecondary">
@@ -178,8 +195,10 @@ const BudgetList = () => {
             <TableBody>
               {filteredBudgets.map((budget) => {
                 const analysis = getBudgetAnalysis(budget.category);
-                const spent = analysis?.spent || 0;
-                const remaining = analysis?.remaining || budget.amount;
+                const spent = moneyValue(analysis?.spent ?? 0);
+                const carried = moneyValue(budget.carriedFromPrevious ?? analysis?.carriedFromPrevious ?? 0);
+                const effective = moneyValue(budget.effectiveAmount ?? analysis?.effectiveLimit ?? budget.amount);
+                const remaining = moneyValue(analysis?.remaining ?? effective);
                 const percentage = analysis?.percentage || 0;
                 
                 // Determine color based on percentage
@@ -189,15 +208,15 @@ const BudgetList = () => {
                 
                 return (
                   <TableRow key={budget.id}>
-                    <TableCell>{budget.category || 'Total Budget'}</TableCell>
-                    <TableCell align="right">₹{budget.amount.toFixed(2)}</TableCell>
-                    <TableCell align="right">₹{spent.toFixed(2)}</TableCell>
+                    <TableCell>{budget.category || 'Total Budget'}{carried > 0 ? ` (incl. ${formatMoney(carried)} carried)` : ''}</TableCell>
+                    <TableCell align="right">{formatMoney(budget.amount)}{carried > 0 ? <Typography variant="caption" display="block" color="text.secondary">+ {formatMoney(carried)} carried = {formatMoney(effective)}</Typography> : null}</TableCell>
+                    <TableCell align="right">{formatMoney(spent)}</TableCell>
                     <TableCell align="right">
                       <Typography 
                         color={remaining < 0 ? 'error' : 'inherit'}
                         fontWeight={remaining < 0 ? 'bold' : 'normal'}
                       >
-                        ₹{remaining.toFixed(2)}
+                        {formatMoney(remaining)}
                       </Typography>
                     </TableCell>
                     <TableCell>
@@ -218,6 +237,10 @@ const BudgetList = () => {
                       </Box>
                     </TableCell>
                     <TableCell align="center">
+                      <Button size="small" disabled={remaining <= 0 || rollingId === budget.id}
+                        onClick={() => handleRollover(budget)}>
+                        {rollingId === budget.id ? 'Carrying…' : 'Carry to next month'}
+                      </Button>
                       <Tooltip title="Edit">
                         <IconButton onClick={() => handleEdit(budget)} size="small">
                           <EditIcon fontSize="small" />

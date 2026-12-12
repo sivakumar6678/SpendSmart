@@ -119,6 +119,31 @@ a.ledger-row:hover { background: #FAF8F2; }
 
 .ledger-content .MuiTypography-h6 { color: #483360; }
 .ledger-content .MuiChip-colorDefault { background: #eee8f3; color: #483360; }
+/* Checkpoint 1D.1: mobile bottom navigation (breakpoint in theme.js: md=920).
+   Desktop keeps the sidebar; the drawer (More/Planning) still provides
+   full navigation. Content gets a bottom inset so the fixed bar never
+   covers dialogs, page actions, or the last row. */
+.ledger-bottom-nav {
+  display: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1200;
+  border-top: 1px solid #b6a9c5;
+  background: #fffdf9;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.ledger-bottom-nav .MuiBottomNavigationAction-root { color: #665D6E; }
+.ledger-bottom-nav .Mui-selected { color: #483360; }
+.ledger-onboarding { margin-bottom: 16px; }
+/* Checkpoint 1D.2 shared primitives: LoadingIndicator / EmptyState. */
+.ledger-loading { display: inline-flex; align-items: center; gap: 10px; color: #665D6E; }
+.ledger-empty-state { display: grid; justify-items: start; gap: 8px; padding-block: 8px; }
+@media (max-width: 920px) {
+  .ledger-bottom-nav { display: flex; }
+  .ledger-content { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+}
 .ledger-content .MuiTabs-root { border-bottom: 1px solid #b6a9c5; }
 .ledger-content .MuiTab-root { text-transform: none; }
 .ledger-content .MuiLinearProgress-colorPrimary { background-color: #e8dff7; }

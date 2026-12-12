@@ -2,6 +2,7 @@ import PropTypes from 'prop-types';
 import { Bar, Doughnut } from 'react-chartjs-2';
 import { Chart as ChartJS, ArcElement, BarElement, CategoryScale, LinearScale, Tooltip } from 'chart.js';
 import { money } from './ledger';
+import { moneyValue } from './money';
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip);
 
@@ -14,7 +15,7 @@ const commonOptions = {
 
 function CategoryChart({ title, rows, kind }) {
   const income = kind === 'income';
-  const amounts = rows.map(row => row.amount);
+  const amounts = rows.map(row => moneyValue(row.amount));
   const swatches = rows.map((_, index) => colors[index % colors.length]);
   const chartData = {
     labels: rows.map(row => row.label),
@@ -42,7 +43,7 @@ function CategoryChart({ title, rows, kind }) {
   </section>;
 }
 
-const rowsType = PropTypes.arrayOf(PropTypes.shape({ label: PropTypes.string.isRequired, amount: PropTypes.number.isRequired })).isRequired;
+const rowsType = PropTypes.arrayOf(PropTypes.shape({ label: PropTypes.string.isRequired, amount: PropTypes.oneOfType([PropTypes.number, PropTypes.string]).isRequired })).isRequired;
 CategoryChart.propTypes = { title: PropTypes.string.isRequired, rows: rowsType, kind: PropTypes.oneOf(['income', 'expense']).isRequired };
 
 export default function CategoryCharts({ incomeSources, categories }) {

@@ -177,6 +177,21 @@ export const AppProvider = ({ children, features }) => {
     }
   };
 
+  // Checkpoint 3.2: carry unused budget into next month (explicit only)
+  const rolloverBudget = async (budgetId, amount) => {
+    try {
+      const target = await apiService.budget.rollover(budgetId, amount ? { amount: String(amount) } : {});
+      // Refresh both months: source shrinks, target grows/creates.
+      const data = await apiService.budget.getAll();
+      setBudgets(data.budgets);
+      fetchBudgetAnalysis();
+      return target;
+    } catch (error) {
+      console.error('Error rolling over budget:', error);
+      throw error;
+    }
+  };
+
   // Delete a budget
   const deleteBudget = async (budgetId) => {
     try {
@@ -383,6 +398,7 @@ export const AppProvider = ({ children, features }) => {
     addBudget,
     updateBudget,
     deleteBudget,
+    rolloverBudget,
     addSavingGoal,
     updateSavingGoal,
     deleteSavingGoal,

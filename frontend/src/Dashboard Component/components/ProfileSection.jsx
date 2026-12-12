@@ -1,4 +1,5 @@
 import PropTypes from 'prop-types';
+import { formatMoney, moneyValue, differenceMoney } from '../workspace/money';
 import { profileImageUrl } from '../../services/api.js';
 import {
   Typography, Box, Paper, Button, Avatar,
@@ -41,12 +42,14 @@ const StatCard = ({ label, value, color, icon: Icon }) => (
 const ProfileSection = ({ userData, onEditProfile }) => {
   if (!userData) return null;
 
-  const balance = (userData.accountBalance ?? (userData.totalIncome - userData.totalExpenses)) || 0;
-  const totalIncome = userData.totalIncome || userData.totalMonthlyIncome || 0;
-  const totalExpenses = userData.totalExpenses || userData.totalMonthlyExpenses || 0;
+  const balance = userData.accountBalance !== undefined && userData.accountBalance !== null
+    ? moneyValue(userData.accountBalance)
+    : differenceMoney(userData.totalIncome, userData.totalExpenses);
+  const totalIncome = moneyValue(userData.totalIncome ?? userData.totalMonthlyIncome ?? 0);
+  const totalExpenses = moneyValue(userData.totalExpenses ?? userData.totalMonthlyExpenses ?? 0);
   const balanceColor = balance >= 0 ? 'success' : 'error';
 
-  const fmt = (n) => `₹${Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
+  const fmt = (n) => formatMoney(n);
 
   return (
     <Box>
@@ -155,13 +158,13 @@ const ProfileSection = ({ userData, onEditProfile }) => {
             <Grid item xs={6}>
               <Typography variant="caption" color="text.secondary">Income</Typography>
               <Typography variant="h6" color="success.main" fontWeight="bold">
-                {fmt(userData.totalMonthlyIncome || 0)}
+                {fmt(userData.totalMonthlyIncome ?? 0)}
               </Typography>
             </Grid>
             <Grid item xs={6}>
               <Typography variant="caption" color="text.secondary">Expenses</Typography>
               <Typography variant="h6" color="error.main" fontWeight="bold">
-                {fmt(userData.totalMonthlyExpenses || 0)}
+                {fmt(userData.totalMonthlyExpenses ?? 0)}
               </Typography>
             </Grid>
           </Grid>
@@ -173,7 +176,7 @@ const ProfileSection = ({ userData, onEditProfile }) => {
 
 ProfileSection.propTypes = {
   onEditProfile: PropTypes.func.isRequired,
-  userData: PropTypes.shape({ fullName: PropTypes.string, email: PropTypes.string, gender: PropTypes.string, profilePic: PropTypes.string, qualifications: PropTypes.string, createdAt: PropTypes.string, accountBalance: PropTypes.number, totalIncome: PropTypes.number, totalExpenses: PropTypes.number, totalMonthlyIncome: PropTypes.number, totalMonthlyExpenses: PropTypes.number }),
+  userData: PropTypes.shape({ fullName: PropTypes.string, email: PropTypes.string, gender: PropTypes.string, profilePic: PropTypes.string, qualifications: PropTypes.string, createdAt: PropTypes.string, accountBalance: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), totalIncome: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), totalExpenses: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), totalMonthlyIncome: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), totalMonthlyExpenses: PropTypes.oneOfType([PropTypes.number, PropTypes.string]) }),
 };
 
 StatCard.propTypes = {

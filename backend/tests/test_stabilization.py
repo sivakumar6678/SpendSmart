@@ -11,13 +11,14 @@ from unittest.mock import patch
 
 from flask_migrate import downgrade, upgrade
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
 
 os.environ.setdefault('JWT_SECRET_KEY', 'test-only-signing-key-at-least-32-bytes')
 os.environ.setdefault('SQLALCHEMY_DATABASE_URI', 'sqlite://')
 
 from app import create_app
 from extensions import db
-from models import Notification, PasswordResetToken, User
+from models import Achievement, Budget, Notification, PasswordResetToken, User
 
 
 class January(datetime):
@@ -28,17 +29,47 @@ class January(datetime):
 
 class SpendSmartTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        db_file = Path(self.directory.name) / 'test.sqlite'
+        # Unique per-test DB file: TemporaryDirectory names are random,
+        # but a stale file can outlive cleanup; mkstemp guarantees a
+        # fresh, never-reused path. Combined with the post-upgrade
+        # wipe below this makes cross-test contamination impossible.
+        fd, db_path = tempfile.mkstemp(suffix='.sqlite', prefix='spendsmart-test-')
+        os.close(fd)
+        os.unlink(db_path)
+        self.db_path = db_path
+
+        def _remove_db_file():
+            for suffix in ('', '-wal', '-shm', '-journal'):
+                try:
+                    os.unlink(db_path + suffix)
+                except FileNotFoundError:
+                    pass
+        self.addCleanup(_remove_db_file)
         self.app = create_app({
             'TESTING': True,
             'JWT_SECRET_KEY': 'isolated-test-signing-key-at-least-32-bytes',
-            'SQLALCHEMY_DATABASE_URI': f'sqlite:///{db_file}',
+            'SQLALCHEMY_DATABASE_URI': f'sqlite:///{db_path}',
         })
         self.client = self.app.test_client()
         with self.app.app_context():
             upgrade()
+            # Isolation hardening: every test starts from an empty DB.
+            # Wipe tables explicitly (foreign keys off), alembic stamp kept.
+            from sqlalchemy import text as _text
+            existing = {row[0] for row in db.session.execute(_text(
+                "SELECT name FROM sqlite_master WHERE type='table'"))}
+            db.session.execute(_text('PRAGMA foreign_keys=OFF'))
+            for table in sorted(existing - {'alembic_version'}, reverse=True):
+                db.session.execute(_text(f'DELETE FROM "{table}"'))
+            db.session.execute(_text('PRAGMA foreign_keys=ON'))
+            db.session.commit()
+            # Fail loudly if anything survived the wipe (would mean the
+            # test is about to run against someone else's rows).
+            remaining = {name: db.session.execute(
+                _text(f'SELECT COUNT(*) FROM "{name}"')).scalar_one()
+                for name in sorted(existing - {'alembic_version'})}
+            leftovers = {name: count for name, count in remaining.items() if count}
+            self.assertEqual(leftovers, {})
 
     def call(self, method, endpoint, status, headers=None, **options):
         client = headers if headers is not None else self.client
@@ -85,10 +116,10 @@ class SpendSmartTests(unittest.TestCase):
         self.entry('add-expense', other, '200.00', '2026-01-01')
         result = self.call('GET', 'overview?month=1&year=2026', 200, headers=headers)
         self.assertEqual((result['openingBalance'], result['income'], result['totalIncome'], result['netBalance']),
-                         (150, 50, 200, 190))
-        self.assertEqual(result['incomeSources'], [{'label': 'Salary', 'amount': 45}, {'label': 'Gift', 'amount': 5}])
-        self.assertEqual(result['categories'], [{'label': 'Food', 'amount': 10}])
-        self.assertEqual(result['paymentMethods'], [{'label': 'Cash', 'amount': 10}])
+                         ('150.00', '50.00', '200.00', '190.00'))
+        self.assertEqual(result['incomeSources'], [{'label': 'Salary', 'amount': '45.00'}, {'label': 'Gift', 'amount': '5.00'}])
+        self.assertEqual(result['categories'], [{'label': 'Food', 'amount': '10.00'}])
+        self.assertEqual(result['paymentMethods'], [{'label': 'Cash', 'amount': '10.00'}])
         self.assertEqual(len(result['recent']), 8)
 
     def test_accounts_transfers_and_entry_details_are_scoped(self):
@@ -113,12 +144,12 @@ class SpendSmartTests(unittest.TestCase):
         self.call('POST', 'account-transfers', 400, headers=alice, json={**transfer, 'toAccountId': other})
         transaction = self.call('POST', 'account-transfers', 201, headers=alice, json=transfer)['id']
         data = self.call('GET', 'accounts', 200, headers=alice)
-        self.assertEqual((data['availableBalance'], data['fullBalance']), (80, 135.10))
+        self.assertEqual((data['availableBalance'], data['fullBalance']), ('80.00', '135.10'))
         monthly = self.call('GET', 'overview?month=1&year=2026', 200, headers=alice)
-        self.assertEqual((monthly['income'], monthly['expenses']), (10.10, 0))
+        self.assertEqual((monthly['income'], monthly['expenses']), ('10.10', '0.00'))
         self.call('DELETE', f'account-transfers/{transaction}', 404, headers=bob)
         self.call('DELETE', f'account-transfers/{transaction}', 200, headers=alice)
-        self.assertEqual(self.call('GET', 'accounts', 200, headers=alice)['availableBalance'], 110.10)
+        self.assertEqual(self.call('GET', 'accounts', 200, headers=alice)['availableBalance'], '110.10')
 
     def test_combined_history_search_filters_and_pagination(self):
         alice = self.login(self.register('alice'))
@@ -143,7 +174,7 @@ class SpendSmartTests(unittest.TestCase):
         self.assertFalse(second['hasMore'])
         self.assertEqual((len(first['items']), len(second['items'])), (25, 3))
         self.assertEqual([item['type'] for item in first['items'][:3]], ['transfer', 'expense', 'income'])
-        self.assertEqual({item['amount'] for item in second['items']}, {1})
+        self.assertEqual({item['amount'] for item in second['items']}, {'1.00'})
         self.assertEqual(len(self.call('GET', 'history', 200, headers=bob)['items']), 1)
         expense, = self.call('GET', 'history?q=LUNCH%2020%25', 200, headers=alice)['items']
         self.assertEqual(expense['label'], 'Food')
@@ -169,7 +200,7 @@ class SpendSmartTests(unittest.TestCase):
         self.call('PUT', f'account-transfers/{identifier}', 400, headers=alice, json={**transfer, 'amount': '-1'})
         self.call('PUT', f'account-transfers/{identifier}', 200, headers=alice, json={**transfer, 'amount': '10.25'})
         balances = self.call('GET', 'accounts', 200, headers=alice)
-        self.assertEqual((balances['availableBalance'], balances['fullBalance']), (110, 120.25))
+        self.assertEqual((balances['availableBalance'], balances['fullBalance']), ('110.00', '120.25'))
         self.assertEqual(balances['accounts'][0]['name'], 'Bank')
 
     def test_recurring_entries_record_skip_pause_and_replay(self):
@@ -190,7 +221,7 @@ class SpendSmartTests(unittest.TestCase):
         self.call('POST', route, 200, headers=alice, json={'action': 'record', 'dueDate': '2024-01-31'})
         rows = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions']
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]['amount'], 100.10)
+        self.assertEqual(rows[0]['amount'], '100.10')
         self.call('POST', route, 201, headers=alice, json={'action': 'skip', 'dueDate': '2024-02-29'})
         self.call('PATCH', f"schedules/{item['id']}", 200, headers=alice, json={'active': False})
         self.call('POST', route, 409, headers=alice, json={'action': 'record', 'dueDate': '2024-03-31'})
@@ -301,7 +332,7 @@ class SpendSmartTests(unittest.TestCase):
             self.call('PUT', route, 404, headers=bob, json={'amount': '10.00'})
             self.call('DELETE', route, 404, headers=bob)
             changed = self.call('PUT', route, 200, headers=alice, json={'amount': '0.31', 'paymentMethod': 'UPI'})
-            self.assertEqual((changed['amount'], changed['paymentMethod']), (0.31, 'UPI'))
+            self.assertEqual((changed['amount'], changed['paymentMethod']), ('0.31', 'UPI'))
             self.call('DELETE', route, 200, headers=alice)
 
     @patch('routes.datetime', January)
@@ -312,12 +343,12 @@ class SpendSmartTests(unittest.TestCase):
         self.entry('add-expense', headers, '0.10', '2026-01-31')
         self.entry('add-expense', headers, '0.20', '2025-12-31')
         data = self.call('GET', 'user-data', 200, headers=headers)
-        self.assertEqual((data['totalIncome'], data['totalExpenses'], data['accountBalance']), (0.30, 0.30, 0))
-        self.assertEqual((data['totalMonthlyIncome'], data['totalMonthlyExpenses']), (0.20, 0.10))
+        self.assertEqual((data['totalIncome'], data['totalExpenses'], data['accountBalance']), ('0.30', '0.30', '0.00'))
+        self.assertEqual((data['totalMonthlyIncome'], data['totalMonthlyExpenses']), ('0.20', '0.10'))
         insights = self.call('GET', 'financial-insights', 200, headers=headers)['insights']
         self.assertIn('Spending Decreased', [insight['title'] for insight in insights])
         methods = self.call('GET', 'payment-method-analysis', 200, headers=headers)
-        self.assertEqual(methods['payment_method_analysis'][0]['total'], 0.10)
+        self.assertEqual(methods['payment_method_analysis'][0]['total'], '0.10')
 
     @patch('routes.datetime', January)
     def test_budget_read_only_and_notification_deduplication(self):
@@ -326,7 +357,7 @@ class SpendSmartTests(unittest.TestCase):
         self.call('POST', 'budgets', 201, headers=headers, json={'category': 'Food', 'amount': '1.00'})
         self.entry('add-expense', headers, '0.95')
         analysis = self.call('GET', 'budget-analysis', 200, headers=headers)['budget_analysis'][0]
-        self.assertEqual((analysis['spent'], analysis['remaining'], analysis['percentage']), (0.95, 0.05, 95))
+        self.assertEqual((analysis['spent'], analysis['remaining'], analysis['percentage']), ('0.95', '0.05', 95))
         self.assertEqual(self.call('GET', 'notifications', 200, headers=headers)['unread_count'], 1)
         for _ in range(3):
             self.call('POST', 'budget-analysis', 200, headers=headers)
@@ -389,7 +420,7 @@ class SpendSmartTests(unittest.TestCase):
         for amount in ('1.00', '2.00', '3.00'):
             self.entry('add-expense', headers, amount)
         result = self.call('GET', 'transactions/filter?limit=1&offset=1', 200, headers=headers)
-        self.assertEqual([row['amount'] for row in result['transactions']], [2])
+        self.assertEqual([row['amount'] for row in result['transactions']], ['2.00'])
         self.call('GET', 'transactions/filter?limit=101', 400, headers=headers)
 
     def test_profile_upload_is_scoped_and_rejects_svg(self):
@@ -490,3 +521,943 @@ class SpendSmartTests(unittest.TestCase):
         self.call('GET', f"incomes/{row['id']}", 404, headers=bob)
         self.call('PUT', f"incomes/{row['id']}", 404, headers=bob, json={'amount': '99.00'})
         self.call('DELETE', f"incomes/{row['id']}", 404, headers=bob)
+
+    def test_money_is_serialized_as_exact_decimal_strings(self):
+        # Checkpoint 1C.1: every monetary field is a two-decimal string,
+        # including values too large for exact binary-float representation.
+        # NOTE: SQLite stores NUMERIC as float64, so the largest values
+        # round-trip exactly only on MySQL DECIMAL(18,2); this test uses
+        # the largest value float64 holds to the cent, and the string
+        # contract itself is what's under test here.
+        headers = self.login(self.register('exactmoney'))
+        large = '9999999999999.99'
+        self.entry('add-income', headers, large)
+        self.entry('add-expense', headers, '0.01')
+        data = self.call('GET', 'user-data', 200, headers=headers)
+        self.assertEqual(data['totalIncome'], large)
+        self.assertEqual(data['totalExpenses'], '0.01')
+        self.assertEqual(data['accountBalance'], '9999999999999.98')
+        row, = self.call('GET', 'incomes/filter', 200, headers=headers)['incomes']
+        self.assertEqual(row['amount'], large)
+        self.assertIsInstance(row['amount'], str)
+        detail = self.call('GET', f"incomes/{row['id']}", 200, headers=headers)
+        self.assertEqual(detail['amount'], large)
+        response = headers.get('/api/user-data')
+        self.assertIn(b'"9999999999999.99"', response.get_data())
+        overview = self.call('GET', 'overview?month=1&year=2026', 200, headers=headers)
+        self.assertEqual(overview['totalIncome'], large)
+        self.assertEqual(overview['netBalance'], '9999999999999.98')
+
+    @patch('routes.datetime', January)
+    def test_empty_money_sums_serialize_as_zero_decimal_strings(self):
+        # Checkpoint 1C.1 fix: empty sums must be "0.00", not JSON number 0,
+        # and ratios (percentages) must stay JSON numbers, not money strings.
+        # January clock: budget-analysis/payment-method use current month.
+        headers = self.login(self.register('emptyexact'))
+        data = self.call('GET', 'user-data', 200, headers=headers)
+        self.assertEqual((data['totalIncome'], data['totalExpenses'], data['accountBalance']),
+                         ('0.00', '0.00', '0.00'))
+        self.assertEqual((data['totalMonthlyIncome'], data['totalMonthlyExpenses']), ('0.00', '0.00'))
+        accounts = self.call('GET', 'accounts', 200, headers=headers)
+        self.assertEqual((accounts['availableBalance'], accounts['fullBalance'], accounts['unassignedBalance']),
+                         ('0.00', '0.00', '0.00'))
+        overview = self.call('GET', 'overview?month=1&year=2026', 200, headers=headers)
+        self.assertEqual((overview['openingBalance'], overview['income'], overview['totalIncome'],
+                          overview['expenses'], overview['netBalance']),
+                         ('0.00', '0.00', '0.00', '0.00', '0.00'))
+        self.call('POST', 'budgets', 201, headers=headers, json={'category': 'Food', 'amount': '1.00'})
+        analysis = self.call('GET', 'budget-analysis', 200, headers=headers)['budget_analysis'][0]
+        self.assertEqual((analysis['spent'], analysis['remaining']), ('0.00', '1.00'))
+        self.assertEqual(analysis['percentage'], 0.0)
+        self.assertIsInstance(analysis['percentage'], float)
+        self.entry('add-expense', headers, '0.95')
+        analysis = self.call('GET', 'budget-analysis', 200, headers=headers)['budget_analysis'][0]
+        self.assertEqual(analysis['percentage'], 95.0)
+        self.assertIsInstance(analysis['percentage'], float)
+        methods = self.call('GET', 'payment-method-analysis', 200, headers=headers)['payment_method_analysis'][0]
+        self.assertEqual(methods['total'], '0.95')
+        self.assertEqual(methods['percentage'], 100.0)
+        self.assertIsInstance(methods['percentage'], float)
+
+    def test_budget_uniqueness_is_enforced_by_database(self):
+        # Checkpoint 1C.2: normalized (lower/trim, NULL total) budget key
+        # is unique per user+period at the DB level, not only in routes.
+        headers = self.login(self.register('budgetdb'))
+        body = dict(category='Food', amount='100', month=1, year=2026)
+        self.call('POST', 'budgets', 201, headers=headers, json=body)
+        with self.app.app_context():
+            user_id = User.query.one().id
+            duplicate = Budget(user_id=user_id, category=' food ', amount=Decimal('1.00'),
+                               month=1, year=2026)
+            db.session.add(duplicate)
+            with self.assertRaises(IntegrityError):
+                db.session.commit()
+            db.session.rollback()
+            db.session.add(Budget(user_id=user_id, category=None, amount=Decimal('5.00'),
+                                    month=1, year=2026))
+            db.session.commit()
+            db.session.add(Budget(user_id=user_id, category='', amount=Decimal('6.00'),
+                                    month=1, year=2026))
+            with self.assertRaises(IntegrityError):
+                db.session.commit()
+            db.session.rollback()
+            # Different period or different user is still allowed.
+            db.session.add(Budget(user_id=user_id, category='Food', amount=Decimal('7.00'),
+                                    month=2, year=2026))
+            db.session.commit()
+
+    def test_achievement_and_deduped_notification_uniqueness(self):
+        # Checkpoint 1C.2: one achievement per (user, badge); deduped
+        # notifications are singletons while repeatable ones are not capped.
+        headers = self.login(self.register('uniquedb'))
+        # Qualify for saving_goal_achieved so POST awards exactly one badge.
+        self.call('POST', 'saving-goals', 201, headers=headers, json={
+            'title': 'Done', 'target_amount': '1.00', 'current_amount': '1.00',
+            'target_date': '2026-02-01',
+        })
+        self.call('POST', 'achievements', 200, headers=headers)
+        self.call('POST', 'achievements', 200, headers=headers)
+        with self.app.app_context():
+            from routes import create_notification
+            user_id = User.query.one().id
+            self.assertEqual(Achievement.query.filter_by(user_id=user_id).count(), 1)
+            self.assertTrue(create_notification(user_id, 'once', 'goal_completed',
+                                                  dedupe_key='goal_completed:42'))
+            self.assertFalse(create_notification(user_id, 'once again', 'goal_completed',
+                                                   dedupe_key='goal_completed:42'))
+            baseline_created = Notification.query.filter_by(
+                user_id=user_id, type='goal_created').count()  # includes the setup goal's notice
+            self.assertTrue(create_notification(user_id, 'event', 'goal_created'))
+            self.assertTrue(create_notification(user_id, 'event', 'goal_created'))
+            db.session.commit()
+            self.assertEqual(
+                Notification.query.filter_by(user_id=user_id, type='goal_completed').count(), 1)
+            self.assertEqual(
+                Notification.query.filter_by(user_id=user_id, type='goal_created').count(),
+                baseline_created + 2)
+            # Duplicate the badge this user was actually awarded above
+            # ('saving_goal_achieved'): the DB unique constraint — not
+            # just the app pre-check — must reject a second row.
+            # (SQLite defers unique checks to commit; one rollback
+            # clears the failed flush.)
+            awarded = Achievement.query.filter_by(user_id=user_id).one().badge_type
+            db.session.add(Achievement(user_id=user_id, title='Dup', description='Dup',
+                                         badge_type=awarded))
+            try:
+                db.session.commit()
+                self.fail('duplicate badge_type should violate uq_achievement_user_badge')
+            except IntegrityError:
+                db.session.rollback()
+
+    def test_uniqueness_migration_round_trip_cleans_duplicates(self):
+        # Checkpoint 1C.2: upgrade removes pre-existing duplicates and
+        # downgrade removes the constraints/columns cleanly.
+        with self.app.app_context():
+            downgrade(revision='d4302e19b523')
+            db.session.execute(text(
+                "INSERT INTO users(id,username,full_name,email,password_hash)"
+                " VALUES (1,'mig','Mig','mig@example.test','unused')"))
+            db.session.execute(text(
+                "INSERT INTO budgets(user_id,category,amount,month,year)"
+                " VALUES (1,'Food',10.00,1,2026),(1,' food ',20.00,1,2026)"))
+            db.session.execute(text(
+                "INSERT INTO achievements(user_id,title,description,badge_type)"
+                " VALUES (1,'A','A','streak_master'),(1,'B','B','streak_master')"))
+            db.session.commit()
+            upgrade()
+            budgets = db.session.execute(text(
+                "SELECT COUNT(*) FROM budgets WHERE user_id=1")).scalar_one()
+            self.assertEqual(budgets, 1)
+            achievements = db.session.execute(text(
+                "SELECT COUNT(*) FROM achievements WHERE user_id=1")).scalar_one()
+            self.assertEqual(achievements, 1)
+            columns = {c['name'] for c in inspect(db.engine).get_columns('budgets')}
+            self.assertIn('category_key', columns)
+            downgrade(revision='d4302e19b523')
+            columns = {c['name'] for c in inspect(db.engine).get_columns('budgets')}
+            self.assertNotIn('category_key', columns)
+            upgrade()
+
+    def test_category_and_source_labels_are_trim_normalized(self):
+        # Checkpoint 2.2: surrounding whitespace must not fragment
+        # category/source aggregates on create or update.
+        headers = self.login(self.register('trimlabels'))
+        self.call('POST', 'add-expense', 200, headers=headers, json={
+            'category': '  Food  ', 'amount': '1.00', 'date': '2026-01-01', 'paymentMethod': 'Cash',
+        })
+        self.call('POST', 'add-income', 200, headers=headers, json={
+            'source': '  Salary  ', 'amount': '2.00', 'date': '2026-01-01', 'paymentMethod': 'Cash',
+        })
+        expense, = self.call('GET', 'transactions/filter', 200, headers=headers)['transactions']
+        self.assertEqual(expense['category'], 'Food')
+        income, = self.call('GET', 'incomes/filter', 200, headers=headers)['incomes']
+        self.assertEqual(income['source'], 'Salary')
+        updated = self.call('PUT', f"transactions/{expense['id']}", 200, headers=headers,
+                            json={'category': ' Travel '})
+        self.assertEqual(updated['category'], 'Travel')
+        overview = self.call('GET', 'overview?month=1&year=2026', 200, headers=headers)
+        self.assertEqual(overview['categories'], [{'label': 'Travel', 'amount': '1.00'}])
+        self.assertEqual(overview['incomeSources'], [{'label': 'Salary', 'amount': '2.00'}])
+
+    def test_expense_refund_nets_spending_and_restores_balance(self):
+        # Checkpoint 2.3: a refund reduces spending (never income),
+        # restores the linked account balance, is capped at the
+        # remaining refundable amount, and locks the original from
+        # deletion while refunds exist.
+        alice = self.login(self.register('refundalice'))
+        bob = self.login(self.register('refundbob'))
+        account_id = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Bank', 'kind': 'bank', 'openingBalance': '100.00',
+        })['id']
+        # add-expense returns the echoed payload, so fetch the id.
+        self.call('POST', 'add-expense', 200, headers=alice, json={
+            'category': 'Food', 'amount': '40.00', 'date': '2026-01-01',
+            'paymentMethod': 'Cash', 'accountId': account_id,
+        })
+        expense_id = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions'][0]['id']
+
+        self.call('POST', f'transactions/{expense_id}/refund', 404, headers=bob,
+                  json={'amount': '41.00'})
+        self.call('POST', f'transactions/{expense_id}/refund', 400, headers=alice,
+                  json={'amount': '41.00'})
+        refund = self.call('POST', f'transactions/{expense_id}/refund', 201, headers=alice,
+                           json={'amount': '15.00', 'date': '2026-01-02'})
+        self.assertEqual(refund['refundOf'], expense_id)
+        self.assertEqual(refund['amount'], '15.00')
+        self.assertEqual(refund['category'], 'Food')
+
+        self.call('POST', f'transactions/{expense_id}/refund', 400, headers=alice,
+                  json={'amount': '26.00'})
+        self.call('POST', f'transactions/{refund["id"]}/refund', 400, headers=alice,
+                  json={'amount': '1.00'})
+        self.call('DELETE', f'transactions/{expense_id}', 409, headers=alice)
+
+        data = self.call('GET', 'user-data', 200, headers=alice)
+        self.assertEqual((data['totalExpenses'], data['accountBalance']), ('25.00', '-25.00'))
+        accounts = self.call('GET', 'accounts', 200, headers=alice)
+        self.assertEqual(accounts['accounts'][0]['balance'], '75.00')
+        overview = self.call('GET', 'overview?month=1&year=2026', 200, headers=alice)
+        self.assertEqual(overview['expenses'], '25.00')
+        self.assertEqual(overview['categories'], [{'label': 'Food', 'amount': '25.00'}])
+        recent = {row['type']: row for row in overview['recent']}
+        self.assertIn('refund', recent)
+        self.assertEqual(recent['refund']['amount'], '-15.00')
+
+        history = self.call('GET', 'history?type=refund', 200, headers=alice)['items']
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]['amount'], '-15.00')
+
+        self.call('DELETE', f"transactions/{refund['id']}", 200, headers=alice)
+        self.call('DELETE', f'transactions/{expense_id}', 200, headers=alice)
+
+    def test_savings_pockets_reserve_without_moving_money(self):
+        # Checkpoint 2.4: pockets reduce available funds only; balances
+        # and full totals are unchanged, capacity is balance-guarded,
+        # names are unique per account, and other users are isolated.
+        alice = self.login(self.register('pocketalice'))
+        bob = self.login(self.register('pocketbob'))
+        account_id = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Salary', 'kind': 'bank', 'openingBalance': '200.00',
+        })['id']
+        pocket = self.call('POST', 'savings-pockets', 201, headers=alice, json={
+            'name': 'Emergency fund', 'accountId': account_id, 'reservedAmount': '150.00',
+        })
+        self.assertEqual(pocket['reservedAmount'], '150.00')
+        self.call('POST', 'savings-pockets', 400, headers=alice, json={
+            'name': 'Trip', 'accountId': account_id, 'reservedAmount': '60.00',
+        })
+        self.call('POST', 'savings-pockets', 409, headers=alice, json={
+            'name': 'Emergency fund', 'accountId': account_id, 'reservedAmount': '10.00',
+        })
+        self.assertEqual(self.call('GET', 'savings-pockets', 200, headers=bob)['pockets'], [])
+
+        data = self.call('GET', 'accounts', 200, headers=alice)
+        account = data['accounts'][0]
+        self.assertEqual(account['balance'], '200.00')
+        self.assertEqual(account['reservedBalance'], '150.00')
+        self.assertEqual(account['availableAccountBalance'], '50.00')
+        self.assertEqual((data['availableBalance'], data['reservedBalance'], data['fullBalance']),
+                         ('50.00', '150.00', '200.00'))
+        self.assertEqual(len(data['pockets']), 1)
+
+        self.call('PUT', f"savings-pockets/{pocket['id']}", 200, headers=alice, json={
+            'reservedAmount': '200.00',
+        })
+        data = self.call('GET', 'accounts', 200, headers=alice)
+        self.assertEqual(data['availableBalance'], '0.00')
+        self.call('DELETE', f"savings-pockets/{pocket['id']}", 200, headers=alice)
+        data = self.call('GET', 'accounts', 200, headers=alice)
+        self.assertEqual((data['availableBalance'], data['reservedBalance']), ('200.00', '0.00'))
+
+    def test_credit_card_charge_and_payment_accounting(self):
+        # Checkpoint 2.5: charges are expenses that create liability;
+        # payments settle liability from an account without ever
+        # counting as expenses; limit/overpay guards hold.
+        alice = self.login(self.register('cardalice'))
+        bob = self.login(self.register('cardbob'))
+        account_id = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Bank', 'kind': 'bank', 'openingBalance': '500.00',
+        })['id']
+        card = self.call('POST', 'credit-cards', 201, headers=alice, json={
+            'name': 'HDFC', 'creditLimit': '1000.00', 'statementDay': 5, 'dueDay': 25,
+        })
+        self.assertEqual((card['outstanding'], card['availableCredit']), ('0.00', '1000.00'))
+        self.call('POST', 'credit-cards', 409, headers=alice, json={
+            'name': 'HDFC', 'creditLimit': '10.00', 'statementDay': 5, 'dueDay': 25,
+        })
+        self.call('POST', f"credit-cards/{card['id']}/charges", 404, headers=bob, json={
+            'category': 'Food', 'amount': '10.00', 'date': '2026-01-01',
+        })
+
+        charge = self.call('POST', f"credit-cards/{card['id']}/charges", 201, headers=alice, json={
+            'category': 'Food', 'amount': '120.00', 'date': '2026-01-01',
+        })
+        self.assertEqual(charge['amount'], '120.00')
+        self.call('POST', f"credit-cards/{card['id']}/charges", 400, headers=alice, json={
+            'category': 'Food', 'amount': '900.00', 'date': '2026-01-01',
+        })
+
+        view = self.call('GET', 'credit-cards', 200, headers=alice)['cards'][0]
+        self.assertEqual((view['outstanding'], view['availableCredit']), ('120.00', '880.00'))
+        expenses = self.call('GET', 'user-data', 200, headers=alice)
+        self.assertEqual(expenses['totalExpenses'], '120.00')
+
+        self.call('POST', f"credit-cards/{card['id']}/payments", 400, headers=alice, json={
+            'accountId': account_id, 'amount': '121.00', 'date': '2026-01-02',
+        })
+        self.call('POST', f"credit-cards/{card['id']}/payments", 201, headers=alice, json={
+            'accountId': account_id, 'amount': '70.00', 'date': '2026-01-02',
+        })
+
+        view = self.call('GET', 'credit-cards', 200, headers=alice)['cards'][0]
+        self.assertEqual((view['outstanding'], view['totalPayments']), ('50.00', '70.00'))
+        expenses = self.call('GET', 'user-data', 200, headers=alice)
+        self.assertEqual(expenses['totalExpenses'], '120.00')
+        accounts = self.call('GET', 'accounts', 200, headers=alice)
+        self.assertEqual(accounts['accounts'][0]['balance'], '430.00')
+        self.assertEqual(self.call('GET', 'credit-cards', 200, headers=bob)['cards'], [])
+
+        self.call('POST', f"credit-cards/{card['id']}/payments", 201, headers=alice, json={
+            'accountId': account_id, 'amount': '50.00', 'date': '2026-01-03',
+        })
+        self.call('DELETE', f"credit-cards/{card['id']}", 409, headers=alice)
+
+    def test_loan_principal_interest_and_balance_flow(self):
+        # Checkpoint 2.6: borrowed principal raises the linked account
+        # without entering income; repayments split principal/interest
+        # (explicit wins, rate auto-split otherwise) and never count
+        # as expenses; lent money returns on repayment.
+        alice = self.login(self.register('loanalice'))
+        bob = self.login(self.register('loanbob'))
+        account_id = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Bank', 'kind': 'bank', 'openingBalance': '100.00',
+        })['id']
+        loan = self.call('POST', 'loans', 201, headers=alice, json={
+            'name': 'Home loan', 'direction': 'borrowed', 'principalAmount': '12000.00',
+            'annualRate': '0', 'accountId': account_id, 'startDate': '2026-01-01',
+            'expectedEmi': '1000.00', 'nextDue': '2026-02-01',
+        })
+        self.assertEqual(loan['outstandingPrincipal'], '12000.00')
+        self.call('POST', 'loans', 409, headers=alice, json={
+            'name': 'Home loan', 'direction': 'borrowed', 'principalAmount': '1.00',
+            'startDate': '2026-01-01',
+        })
+        account = self.call('GET', 'accounts', 200, headers=alice)['accounts'][0]
+        self.assertEqual(account['balance'], '12100.00')
+        data = self.call('GET', 'user-data', 200, headers=alice)
+        self.assertEqual((data['totalIncome'], data['totalExpenses']), ('0.00', '0.00'))
+
+        repayment = self.call('POST', f"loans/{loan['id']}/repayments", 201, headers=alice, json={
+            'accountId': account_id, 'amount': '1000.00', 'date': '2026-02-01',
+        })
+        self.assertEqual((repayment['principalAmount'], repayment['interestAmount']),
+                         ('1000.00', '0.00'))
+        view = self.call('GET', 'loans', 200, headers=alice)['loans'][0]
+        self.assertEqual(view['outstandingPrincipal'], '11000.00')
+        account = self.call('GET', 'accounts', 200, headers=alice)['accounts'][0]
+        self.assertEqual(account['balance'], '11100.00')
+
+        self.call('POST', f"loans/{loan['id']}/repayments", 400, headers=alice, json={
+            'accountId': account_id, 'amount': '12000.00', 'date': '2026-03-01',
+            'principalAmount': '11999.00', 'interestAmount': '1.00',
+        })
+        self.call('POST', f"loans/{loan['id']}/repayments", 201, headers=alice, json={
+            'accountId': account_id, 'amount': '11000.00', 'date': '2026-03-01',
+            'principalAmount': '11000.00', 'interestAmount': '0.00',
+        })
+        view = self.call('GET', 'loans', 200, headers=alice)['loans'][0]
+        self.assertEqual(view['outstandingPrincipal'], '0.00')
+        self.assertEqual(self.call('GET', 'loans', 200, headers=bob)['loans'], [])
+        self.call('DELETE', f"loans/{loan['id']}", 409, headers=alice)
+
+        lent = self.call('POST', 'loans', 201, headers=alice, json={
+            'name': 'Lent to Asha', 'direction': 'lent', 'principalAmount': '500.00',
+            'accountId': account_id, 'startDate': '2026-01-01',
+        })
+        account = self.call('GET', 'accounts', 200, headers=alice)['accounts'][0]
+        self.assertEqual(account['balance'], '-400.00')
+        self.call('POST', f"loans/{lent['id']}/repayments", 201, headers=alice, json={
+            'accountId': account_id, 'amount': '500.00', 'date': '2026-01-15',
+        })
+        account = self.call('GET', 'accounts', 200, headers=alice)['accounts'][0]
+        self.assertEqual(account['balance'], '100.00')
+
+    def test_entry_changes_audit_and_undo(self):
+        # Checkpoint 2.7: create/update/delete are audited; undo applies
+        # compensating changes, refuses double-undo and undo-of-undo,
+        # and history stays append-only.
+        alice = self.login(self.register('undoalice'))
+        bob = self.login(self.register('undobob'))
+        self.call('POST', 'add-expense', 200, headers=alice, json={
+            'category': 'Food', 'amount': '10.00', 'date': '2026-01-01', 'paymentMethod': 'Cash',
+        })
+        expense_id = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions'][0]['id']
+        history = self.call('GET', f'entries/expense/{expense_id}/changes', 200, headers=alice)['items']
+        self.assertEqual([c['action'] for c in history], ['create'])
+        create_change = history[0]['id']
+
+        self.call('POST', f'entry-changes/{create_change}/undo', 404, headers=bob, json={})
+
+        updated = self.call('PUT', f'transactions/{expense_id}', 200, headers=alice,
+                            json={'amount': '12.50'})
+        self.assertEqual(updated['amount'], '12.50')
+        history = self.call('GET', f'entries/expense/{expense_id}/changes', 200, headers=alice)['items']
+        self.assertEqual([c['action'] for c in history], ['update', 'create'])
+        self.assertEqual(history[0]['before']['amount'], '10.00')
+        self.assertEqual(history[0]['after']['amount'], '12.50')
+
+        self.call('POST', f"entry-changes/{history[0]['id']}/undo", 200, headers=alice, json={})
+        restored, = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions']
+        self.assertEqual(restored['amount'], '10.00')
+        self.call('POST', f"entry-changes/{history[0]['id']}/undo", 409, headers=alice, json={})
+
+        self.call('DELETE', f'transactions/{expense_id}', 200, headers=alice)
+        self.assertEqual(self.call('GET', 'transactions/filter', 200, headers=alice)['transactions'], [])
+        history = self.call('GET', f'entries/expense/{expense_id}/changes', 200, headers=alice)['items']
+        delete_change = history[0]
+        self.assertEqual(delete_change['action'], 'delete')
+        self.call('POST', f"entry-changes/{delete_change['id']}/undo", 200, headers=alice, json={})
+        restored, = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions']
+        self.assertEqual((restored['id'], restored['amount']), (expense_id, '10.00'))
+
+        undo_change = self.call('GET', f'entries/expense/{expense_id}/changes', 200, headers=alice)['items'][0]
+        self.assertEqual(undo_change['action'], 'undo')
+        self.call('POST', f"entry-changes/{undo_change['id']}/undo", 400, headers=alice, json={})
+
+        feed = self.call('GET', 'entry-changes', 200, headers=alice)
+        self.assertGreaterEqual(feed['total'], 5)
+        self.assertEqual(self.call('GET', 'entry-changes', 200, headers=bob)['total'], 0)
+
+    def test_income_allocation_template_draft_approve_flow(self):
+        # Checkpoint 3.1: templates split income by fixed/percent rules;
+        # drafts move nothing; approval applies pocket/goal/budget
+        # effects atomically, locks the income, and cannot repeat.
+        alice = self.login(self.register('alloc'))
+        bob = self.login(self.register('allocbob'))
+        account_id = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Salary', 'kind': 'bank', 'openingBalance': '500.00',
+        })['id']
+        pocket = self.call('POST', 'savings-pockets', 201, headers=alice, json={
+            'name': 'Emergency', 'accountId': account_id, 'reservedAmount': '0.00',
+        })
+        goal = self.call('POST', 'saving-goals', 201, headers=alice, json={
+            'title': 'Trip', 'target_amount': '1000.00', 'current_amount': '0.00',
+            'target_date': '2027-01-01',
+        })
+        template = self.call('POST', 'allocation-templates', 201, headers=alice, json={
+            'name': 'Payday', 'lines': [
+                {'destinationKind': 'pocket', 'pocketId': pocket['id'], 'mode': 'percent', 'value': '33.33'},
+                {'destinationKind': 'goal', 'goalId': goal['id'], 'mode': 'fixed', 'value': '100.00'},
+                {'destinationKind': 'budget', 'budgetCategory': 'Food', 'mode': 'fixed', 'value': '50.00'},
+                {'destinationKind': 'spending', 'mode': 'percent', 'value': '10'},
+            ],
+        })
+        self.assertEqual(len(template['rules']), 4)
+
+        self.call('POST', 'add-income', 200, headers=alice, json={
+            'source': 'Salary', 'amount': '300.00', 'date': '2026-01-15',
+            'paymentMethod': 'Bank Transfer', 'accountId': account_id,
+        })
+        income_id = self.call('GET', 'incomes/filter', 200, headers=alice)['incomes'][0]['id']
+
+        preview = self.call('POST', 'income-allocations/preview', 200, headers=alice, json={
+            'incomeId': income_id, 'templateId': template['id'],
+        })
+        # 33.33% of 300 = 99.99; +100 +50 +10% (30) = 279.99 allocated.
+        self.assertEqual(preview['allocatedAmount'], '279.99')
+        self.assertEqual(preview['unallocatedAmount'], '20.01')
+
+        bad = self.call('POST', 'income-allocations/preview', 400, headers=alice, json={
+            'incomeId': income_id, 'lines': [
+                {'destinationKind': 'pocket', 'pocketId': pocket['id'], 'mode': 'fixed', 'value': '9999.00'},
+            ],
+        })
+        self.assertIn('exceed', bad['error'])
+
+        allocation = self.call('POST', 'income-allocations', 201, headers=alice, json={
+            'incomeId': income_id, 'templateId': template['id'],
+        })
+        self.assertEqual(allocation['status'], 'draft')
+        self.assertEqual(self.call('GET', 'savings-pockets', 200, headers=alice)['pockets'][0]['reservedAmount'], '0.00')
+        self.assertEqual(self.call('GET', 'saving-goals', 200, headers=alice)['saving_goals'][0]['current_amount'], '0.00')
+
+        self.call('POST', f"income-allocations/{allocation['id']}/approve", 200, headers=alice, json={})
+        self.assertEqual(self.call('GET', 'savings-pockets', 200, headers=alice)['pockets'][0]['reservedAmount'], '99.99')
+        self.assertEqual(self.call('GET', 'saving-goals', 200, headers=alice)['saving_goals'][0]['current_amount'], '100.00')
+        budgets = self.call('GET', 'budgets', 200, headers=alice)['budgets']
+        self.assertEqual([(b['category'], str(b['amount'])) for b in budgets], [('Food', '50.00')])
+
+        self.call('POST', f"income-allocations/{allocation['id']}/approve", 409, headers=alice, json={})
+        self.call('PUT', f'incomes/{income_id}', 409, headers=alice, json={'amount': '301.00'})
+        self.call('PUT', f'incomes/{income_id}', 200, headers=alice, json={'notes': 'Payday'})
+        self.call('DELETE', f'incomes/{income_id}', 409, headers=alice)
+        self.call('POST', 'income-allocations', 409, headers=alice, json={
+            'incomeId': income_id, 'templateId': template['id'],
+        })
+
+        # Second income: draft then reject moves nothing; cross-user 404.
+        self.call('POST', 'add-income', 200, headers=alice, json={
+            'source': 'Bonus', 'amount': '100.00', 'date': '2026-01-20',
+            'paymentMethod': 'Bank Transfer', 'accountId': account_id,
+        })
+        income2 = [i for i in self.call('GET', 'incomes/filter', 200, headers=alice)['incomes']
+                   if i['source'] == 'Bonus'][0]['id']
+        draft2 = self.call('POST', 'income-allocations', 201, headers=alice, json={
+            'incomeId': income2, 'lines': [
+                {'destinationKind': 'goal', 'goalId': goal['id'], 'mode': 'fixed', 'value': '10.00'},
+            ],
+        })
+        self.call('POST', f"income-allocations/{draft2['id']}/approve", 404, headers=bob, json={})
+        rejected = self.call('POST', f"income-allocations/{draft2['id']}/reject", 200, headers=alice, json={})
+        self.assertEqual(rejected['status'], 'rejected')
+        self.assertEqual(self.call('GET', 'saving-goals', 200, headers=alice)['saving_goals'][0]['current_amount'], '100.00')
+
+    @patch('routes.datetime', January)
+    def test_budget_rollover_carries_only_unused(self):
+        # Checkpoint 3.2: explicit carry-forward of the unused portion,
+        # deducted from the source, added (created if needed) in the
+        # next month; overspent budgets and over-carry are rejected;
+        # December rolls into January of the next year.
+        headers = self.login(self.register('rollover'))
+        jan = self.call('POST', 'budgets', 201, headers=headers, json={
+            'category': 'Food', 'amount': '200.00', 'month': 1, 'year': 2026,
+        })
+        self.entry('add-expense', headers, '50.00')
+        feb = self.call('POST', f"budgets/{jan['id']}/rollover", 200, headers=headers, json={})
+        self.assertEqual((feb['month'], feb['year'], feb['amount'], feb['carriedFromPrevious']),
+                         (2, 2026, '0.00', '150.00'))
+        budgets = {b['month']: b for b in self.call('GET', 'budgets', 200, headers=headers)['budgets']}
+        self.assertEqual(budgets[1]['amount'], '50.00')  # 200 - 150 carried
+        self.assertEqual(budgets[1]['effectiveAmount'], '50.00')
+
+        over = self.call('POST', f"budgets/{jan['id']}/rollover", 400, headers=headers, json={'amount': '10.00'})
+        self.assertIn('Nothing unused', over['error'])
+
+        feb_budget = [b for b in self.call('GET', 'budgets', 200, headers=headers)['budgets'] if b['month'] == 2][0]
+        self.call('PUT', f"budgets/{feb_budget['id']}", 200, headers=headers, json={'amount': '100.00'})
+        over_carry = self.call('POST', f"budgets/{feb_budget['id']}/rollover", 400, headers=headers, json={'amount': '999.00'})
+        self.assertIn('exceeds', over_carry['error'])
+
+        dec = self.call('POST', 'budgets', 201, headers=headers, json={
+            'category': 'Travel', 'amount': '80.00', 'month': 12, 'year': 2026,
+        })
+        nxt = self.call('POST', f"budgets/{dec['id']}/rollover", 200, headers=headers, json={'amount': '30.00'})
+        self.assertEqual((nxt['month'], nxt['year'], nxt['carriedFromPrevious']), (1, 2027, '30.00'))
+
+        # Analysis uses the effective limit (own + carried).
+        self.call('POST', 'budgets', 201, headers=headers, json={
+            'category': 'Bills', 'amount': '100.00'})
+        self.entry('add-expense', headers, '10.00', '2026-01-01')
+        # Bills was created for the patched current month (January).
+        spent_row = self.call('GET', 'budget-analysis', 200, headers=headers)['budget_analysis']
+        bills = [row for row in spent_row if row['category'] == 'Bills'][0]
+        self.assertEqual((bills['effectiveLimit'], bills['carriedFromPrevious']), ('100.00', '0.00'))
+
+    @patch('routes.datetime', January)
+    def test_goal_priority_plan_pocket_link_and_emergency_coverage(self):
+        # Checkpoint 3.3: priority/kind/pocket fields, derived monthly
+        # plan, allocation to a pocket-linked goal raises both, and the
+        # emergency coverage calculator nets essentials correctly.
+        alice = self.login(self.register('goal33'))
+        bob = self.login(self.register('goal33bob'))
+        account_id = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Bank', 'kind': 'bank', 'openingBalance': '1000.00',
+        })['id']
+        pocket = self.call('POST', 'savings-pockets', 201, headers=alice, json={
+            'name': 'Trip fund', 'accountId': account_id, 'reservedAmount': '0.00',
+        })
+        goal = self.call('POST', 'saving-goals', 201, headers=alice, json={
+            'title': 'Trip', 'target_amount': '1200.00', 'current_amount': '0.00',
+            'target_date': '2027-01-01', 'priority': 1, 'pocketId': pocket['id'],
+        })
+        self.assertEqual((goal['priority'], goal['pocket_id'], goal['kind']), (1, pocket['id'], 'goal'))
+        # Jan 2026 -> Jan 2027 = 12 months; 1200/12 = 100.00 (ceil).
+        self.assertEqual((goal['months_remaining'], goal['suggested_monthly']), (12, '100.00'))
+
+        self.call('POST', 'saving-goals', 400, headers=alice, json={
+            'title': 'Bad', 'target_amount': '10.00', 'target_date': '2027-01-01', 'priority': 9,
+        })
+        self.call('POST', 'saving-goals', 400, headers=alice, json={
+            'title': 'Bad2', 'target_amount': '10.00', 'target_date': '2027-01-01',
+            'pocketId': 999999,
+        })
+
+        # Essential spends in the 3 complete months before Jan 2026 clock:
+        # Oct/Nov/Dec 2025. Bills counts (essential); Entertainment doesn't.
+        for month_day, category, amount in [
+                ('2025-10-05', 'Bills', '300.00'), ('2025-11-05', 'Bills', '300.00'),
+                ('2025-12-05', 'Bills', '300.00'), ('2025-12-06', 'Entertainment', '999.00')]:
+            self.call('POST', 'add-expense', 200, headers=alice, json={
+                'category': category, 'amount': amount, 'date': month_day, 'paymentMethod': 'Cash',
+            })
+        self.call('POST', 'saving-goals', 201, headers=alice, json={
+            'title': 'Rainy day', 'kind': 'emergency_fund', 'target_amount': '1800.00',
+            'current_amount': '600.00', 'target_date': '2027-01-01', 'priority': 1,
+        })
+        coverage = self.call('GET', 'emergency-fund/coverage?targetMonths=6', 200, headers=alice)
+        self.assertEqual(coverage['averageMonthlyEssential'], '300.00')
+        self.assertEqual(coverage['targetAmount'], '1800.00')
+        self.assertEqual(coverage['goalCurrent'], '600.00')
+        self.assertEqual(coverage['gapAmount'], '1200.00')
+        self.assertEqual(coverage['monthsCovered'], 2.0)
+
+        # Allocation to the pocket-linked goal raises pocket reservation too.
+        self.call('POST', 'add-income', 200, headers=alice, json={
+            'source': 'Salary', 'amount': '400.00', 'date': '2026-01-15',
+            'paymentMethod': 'Bank Transfer', 'accountId': account_id,
+        })
+        income_id = self.call('GET', 'incomes/filter', 200, headers=alice)['incomes'][0]['id']
+        allocation = self.call('POST', 'income-allocations', 201, headers=alice, json={
+            'incomeId': income_id, 'lines': [
+                {'destinationKind': 'goal', 'goalId': goal['id'], 'mode': 'fixed', 'value': '120.00'},
+            ],
+        })
+        self.call('POST', f"income-allocations/{allocation['id']}/approve", 200, headers=alice, json={})
+        updated_goal = [g for g in self.call('GET', 'saving-goals', 200, headers=alice)['saving_goals']
+                        if g['id'] == goal['id']][0]
+        self.assertEqual(updated_goal['current_amount'], '120.00')
+        # 1080 remaining / 12 months = 90.00.
+        self.assertEqual(updated_goal['suggested_monthly'], '90.00')
+        updated_pocket = self.call('GET', 'savings-pockets', 200, headers=alice)['pockets'][0]
+        self.assertEqual(updated_pocket['reservedAmount'], '120.00')
+
+        ordered = self.call('GET', 'saving-goals', 200, headers=alice)['saving_goals']
+        self.assertEqual([g['priority'] for g in ordered], [1, 1])
+        self.assertEqual(self.call('GET', 'emergency-fund/coverage', 200, headers=bob)['currentEmergencySavings'], '0.00')
+
+    def test_schedule_modes_automatic_reminder_confirm_and_subscription(self):
+        # Checkpoint 3.4: automatic schedules materialize due occurrences
+        # on list (capped catch-up, via the audited path); reminder and
+        # confirm schedules never auto-create; subscriptions are a flag.
+        alice = self.login(self.register('modesalice'))
+        body = dict(title='Rent', kind='expense', label='Housing', amount='100.00',
+                    paymentMethod='Cash', frequency='weekly')
+        auto = self.call('POST', 'schedules', 201, headers=alice, json={
+            **body, 'title': 'Auto rent', 'mode': 'automatic', 'nextDue': '2026-01-01',
+        })
+        self.assertEqual((auto['mode'], auto['isSubscription']), ('automatic', False))
+        # Weekly from Jan 1: list load materializes every due week up to
+        # today (capped at 12), each audited; nextDue advances.
+        listed = self.call('GET', 'schedules', 200, headers=alice)
+        rows = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions']
+        self.assertGreaterEqual(len(rows), 1)
+        self.assertLessEqual(len(rows), 12)
+        self.assertTrue(all(r['amount'] == '100.00' for r in rows))
+        self.assertNotEqual(listed['schedules'][0]['nextDue'], '2026-01-01')
+
+        remind = self.call('POST', 'schedules', 201, headers=alice, json={
+            **body, 'title': 'Remind me', 'mode': 'reminder', 'nextDue': '2026-01-01',
+        })
+        # The automatic schedule still has capped-backlog occurrences
+        # (12 per load), so the *first* list below may add up to 12 more
+        # Auto-rent rows. Reminder must add none: count only 'Remind me'
+        # titles created by the reminder path itself (must stay zero),
+        # and the total may grow by at most one capped batch.
+        before = len(self.call('GET', 'transactions/filter', 200, headers=alice)['transactions'])
+        listed = self.call('GET', 'schedules', 200, headers=alice)
+        self.assertIn(remind['id'], listed['reminderScheduleIds'])
+        rows_after = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions']
+        self.assertEqual(len([r for r in rows_after if r['notes'] == 'Remind me']), 0)
+        self.assertLessEqual(len(rows_after) - before, 12)
+
+        confirm = self.call('POST', 'schedules', 201, headers=alice, json={
+            **body, 'title': 'Manual', 'nextDue': '2026-01-01',
+        })
+        self.assertEqual(confirm['mode'], 'confirm')
+        listed = self.call('GET', 'schedules', 200, headers=alice)
+        self.assertNotIn(confirm['id'], listed['reminderScheduleIds'])
+
+        sub = self.call('POST', 'schedules', 201, headers=alice, json={
+            **body, 'title': 'Netflix', 'label': 'Entertainment', 'amount': '15.00',
+            'isSubscription': True, 'nextDue': '2026-01-01',
+        })
+        self.assertTrue(sub['isSubscription'])
+        self.call('POST', 'schedules', 400, headers=alice, json={
+            **body, 'kind': 'income', 'isSubscription': True, 'nextDue': '2026-01-01',
+        })
+        self.call('POST', 'schedules', 400, headers=alice, json={
+            **body, 'mode': 'sometimes', 'nextDue': '2026-01-01',
+        })
+
+        # Pausing an automatic schedule stops materialization; mode PATCH works.
+        self.call('PATCH', f"schedules/{auto['id']}", 200, headers=alice, json={'active': False})
+        paused_due = [s for s in self.call('GET', 'schedules', 200, headers=alice)['schedules']
+                      if s['id'] == auto['id']][0]['nextDue']
+        self.call('GET', 'schedules', 200, headers=alice)
+        self.assertEqual([s for s in self.call('GET', 'schedules', 200, headers=alice)['schedules']
+                          if s['id'] == auto['id']][0]['nextDue'], paused_due)
+        patched = self.call('PATCH', f"schedules/{remind['id']}", 200, headers=alice, json={'mode': 'confirm'})
+        self.assertEqual(patched['mode'], 'confirm')
+
+    def test_planned_expense_confirm_cancel_and_calendar(self):
+        # Checkpoint 3.5: plans affect no totals; confirm creates exactly
+        # one audited expense (one-shot); cancel creates nothing; the
+        # calendar aggregates commitments without materializing them.
+        alice = self.login(self.register('plan33'))
+        bob = self.login(self.register('plan33bob'))
+        account_id = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Bank', 'kind': 'bank', 'openingBalance': '500.00',
+        })['id']
+        plan = self.call('POST', 'planned-expenses', 201, headers=alice, json={
+            'title': 'New phone', 'category': 'Shopping', 'amount': '200.00',
+            'plannedDate': '2026-02-10', 'accountId': account_id,
+        })
+        self.assertEqual((plan['status'], plan['transactionId']), ('planned', None))
+        self.assertEqual(self.call('GET', 'user-data', 200, headers=alice)['totalExpenses'], '0.00')
+
+        confirmed = self.call('POST', f"planned-expenses/{plan['id']}/confirm", 200, headers=alice, json={})
+        self.assertEqual(confirmed['status'], 'confirmed')
+        self.assertIsNotNone(confirmed['transactionId'])
+        self.assertEqual(self.call('GET', 'user-data', 200, headers=alice)['totalExpenses'], '200.00')
+        self.call('POST', f"planned-expenses/{plan['id']}/confirm", 409, headers=alice, json={})
+        self.call('DELETE', f"planned-expenses/{plan['id']}", 409, headers=alice)
+        rows = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['amount'], '200.00')
+
+        other = self.call('POST', 'planned-expenses', 201, headers=alice, json={
+            'title': 'Trip', 'category': 'Travel', 'amount': '50.00', 'plannedDate': '2026-02-12',
+        })
+        cancelled = self.call('POST', f"planned-expenses/{other['id']}/cancel", 200, headers=alice, json={})
+        self.assertEqual(cancelled['status'], 'cancelled')
+        self.assertEqual(self.call('GET', 'user-data', 200, headers=alice)['totalExpenses'], '200.00')
+
+        # Calendar: planned (Feb), a weekly confirm schedule expanded in-month,
+        # a loan EMI, and a goal deadline — all read-only.
+        self.call('POST', 'planned-expenses', 201, headers=alice, json={
+            'title': 'Gift', 'category': 'Shopping', 'amount': '75.00', 'plannedDate': '2026-02-15',
+        })
+        self.call('POST', 'schedules', 201, headers=alice, json={
+            'title': 'Rent', 'kind': 'expense', 'label': 'Housing', 'amount': '100.00',
+            'paymentMethod': 'Cash', 'frequency': 'weekly', 'nextDue': '2026-02-01',
+        })
+        loan = self.call('POST', 'loans', 201, headers=alice, json={
+            'name': 'Home loan', 'direction': 'borrowed', 'principalAmount': '10000.00',
+            'expectedEmi': '800.00', 'nextDue': '2026-02-20', 'startDate': '2026-01-01',
+        })
+        self.call('POST', 'saving-goals', 201, headers=alice, json={
+            'title': 'Car', 'target_amount': '5000.00', 'current_amount': '1000.00',
+            'target_date': '2026-02-25',
+        })
+        calendar = self.call('GET', 'calendar?month=2&year=2026', 200, headers=alice)
+        kinds = {(e['kind'], e['title']) for e in calendar['events']}
+        self.assertIn(('planned', 'Gift'), kinds)
+        self.assertIn(('loan', 'Home loan'), kinds)
+        self.assertIn(('goal', 'Car'), kinds)
+        self.assertIn(('expense', 'Rent'), kinds)
+        # Reading the calendar materialized nothing.
+        self.assertEqual(len(self.call('GET', 'transactions/filter', 200, headers=alice)['transactions']), 1)
+        self.assertEqual(self.call('GET', 'calendar?month=2&year=2026', 200, headers=bob)['events'], [])
+
+    @patch('routes.datetime', January)
+    @patch('allocations.datetime', January)
+    @patch('analytics.datetime', January)
+    def test_analytics_period_aggregates_and_savings_opt_in(self):
+        # Checkpoint 4.1: period presets aggregate actuals only (signed
+        # refunds, essential/recurring splits); savings figures stay
+        # hidden (null) unless includeSavings=1; loans/cards/pockets
+        # never enter income/expense totals; cross-user isolation.
+        alice = self.login(self.register('analyticsali'))
+        bob = self.login(self.register('analyticsbob'))
+        bank = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Bank', 'kind': 'bank', 'openingBalance': '1000.00',
+        })['id']
+        savings = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Savings', 'kind': 'savings', 'openingBalance': '500.00',
+        })['id']
+        # January facts: salary income, an essential (Bills) expense, an
+        # entertainment expense later refunded (nets), and a card charge.
+        self.call('POST', 'add-income', 200, headers=alice, json={
+            'source': 'Salary', 'amount': '2000.00', 'date': '2026-01-01',
+            'paymentMethod': 'Bank Transfer', 'accountId': bank,
+        })
+        self.call('POST', 'add-expense', 200, headers=alice, json={
+            'category': 'Bills', 'amount': '300.00', 'date': '2026-01-05',
+            'paymentMethod': 'Cash', 'accountId': bank,
+        })
+        self.call('POST', 'add-expense', 200, headers=alice, json={
+            'category': 'Entertainment', 'amount': '100.00', 'date': '2026-01-06',
+            'paymentMethod': 'Cash', 'accountId': bank,
+        })
+        final = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions']
+        ent_id = [r for r in final if r['category'] == 'Entertainment'][0]['id']
+        self.call('POST', f'transactions/{ent_id}/refund', 201, headers=alice,
+                  json={'amount': '40.00', 'date': '2026-01-20'})
+        card = self.call('POST', 'credit-cards', 201, headers=alice, json={
+            'name': 'HDFC', 'creditLimit': '1000.00', 'statementDay': 5, 'dueDay': 25,
+        })
+        self.call('POST', f"credit-cards/{card['id']}/charges", 201, headers=alice, json={
+            'category': 'Food', 'amount': '50.00', 'date': '2026-01-10',
+        })
+        # Recurring spend: a recorded schedule occurrence (notes carries
+        # the schedule title). 2026-01-02 is a Friday.
+        self.call('POST', 'schedules', 201, headers=alice, json={
+            'title': 'Rent', 'kind': 'expense', 'label': 'Housing',
+            'amount': '700.00', 'paymentMethod': 'Cash', 'frequency': 'monthly',
+            'nextDue': '2026-01-02',
+        })
+        schedule_id = self.call('GET', 'schedules', 200, headers=alice)['schedules'][0]['id']
+        self.call('POST', f'schedules/{schedule_id}/occurrences', 201, headers=alice,
+                  json={'action': 'record', 'dueDate': '2026-01-02'})
+        # A future-month expense: outside January, inside yearly/custom.
+        self.call('POST', 'add-expense', 200, headers=alice, json={
+            'category': 'Food', 'amount': '999.00', 'date': '2026-03-15',
+            'paymentMethod': 'Cash', 'accountId': bank,
+        })
+        # Loan principal moves the linked account but is not income.
+        loan = self.call('POST', 'loans', 201, headers=alice, json={
+            'name': 'Home loan', 'direction': 'borrowed', 'principalAmount': '2400.00',
+            'accountId': bank, 'startDate': '2026-01-01',
+        })
+        # Pocket reserve + approved goal contribution (savings-opt-in data).
+        self.call('POST', 'savings-pockets', 201, headers=alice, json={
+            'name': 'Rainy day', 'accountId': savings, 'reservedAmount': '120.00',
+        })
+        goal = self.call('POST', 'saving-goals', 201, headers=alice, json={
+            'title': 'Trip', 'target_amount': '1000.00', 'current_amount': '0.00',
+            'target_date': '2027-01-01',
+        })
+        self.call('POST', 'add-income', 200, headers=alice, json={
+            'source': 'Bonus', 'amount': '100.00', 'date': '2026-01-15',
+            'paymentMethod': 'Bank Transfer', 'accountId': bank,
+        })
+        bonus_id = [i for i in self.call('GET', 'incomes/filter', 200, headers=alice)['incomes']
+                    if i['source'] == 'Bonus'][0]['id']
+        allocation = self.call('POST', 'income-allocations', 201, headers=alice, json={
+            'incomeId': bonus_id, 'lines': [
+                {'destinationKind': 'goal', 'goalId': goal['id'], 'mode': 'fixed', 'value': '25.00'},
+            ],
+        })
+        approved = self.call('POST', f"income-allocations/{allocation['id']}/approve", 200,
+                             headers=alice, json={})
+        self.assertTrue((approved.get('approvedAt') or '').startswith('2026-01'))
+
+        # Monthly (the patched clock sits in January, so the period is
+        # in-progress -> incomplete). Income 2000+100 bonus.
+        # Expenses: 300 Bills + (100-40) Entertainment + 50 card Food
+        # + 700 schedule Rent = 1110. Net = 2100-1110 = 990.
+        monthly = self.call('GET', 'analytics?preset=monthly&month=1&year=2026', 200, headers=alice)
+        self.assertEqual((monthly['start'], monthly['endExclusive'], monthly['days'], monthly['complete']),
+                         ('2026-01-01', '2026-02-01', 31, False))
+        totals = monthly['totals']
+        self.assertEqual((totals['income'], totals['expenses'], totals['net']),
+                         ('2100.00', '1110.00', '990.00'))
+        # Essentials per the documented 3.3 set: Bills 300 + Housing 700
+        # + Food 50 = 1050; only the netted Entertainment (60) optional.
+        self.assertEqual(monthly['essentialTotal'], '1050.00')
+        self.assertEqual(monthly['optionalTotal'], '60.00')
+        self.assertEqual(monthly['recurringTotal'], '700.00')
+        self.assertEqual(monthly['oneTimeTotal'], '410.00')
+        cats = {r['label']: r['amount'] for r in monthly['categories']}
+        self.assertEqual((cats['Bills'], cats['Entertainment'], cats['Food'], cats['Housing']),
+                         ('300.00', '60.00', '50.00', '700.00'))
+        self.assertEqual(monthly['incomeSources'],
+                         [{'label': 'Salary', 'amount': '2000.00', 'count': 1},
+                          {'label': 'Bonus', 'amount': '100.00', 'count': 1}])
+        # Weekday pattern (0=Mon..6=Sun), January 2026 (Jan 1 = Thu):
+        # Fri Jan 2 Rent 700; Mon Jan 5 Bills 300; Tue Jan 6
+        # Entertainment 100 and Tue Jan 20 refund -40 net to 60 on
+        # Tuesdays; Sat Jan 10 card Food 50.
+        weekdays = {r['weekday']: r['amount'] for r in monthly['weekdayPattern']}
+        self.assertEqual((weekdays[0], weekdays[1], weekdays[4], weekdays[5], weekdays[6]),
+                         ('300.00', '60.00', '700.00', '50.00', '0.00'))
+        # Debt: card outstanding 50, loan principal owed 2400.
+        self.assertEqual(monthly['totalCardOutstanding'], '50.00')
+        self.assertEqual(monthly['totalCreditLimit'], '1000.00')
+        self.assertEqual(monthly['debtPrincipal'], '2400.00')
+        self.assertEqual(monthly['debtInterestRepaid'], '0.00')
+        # Savings hidden by default: savings wallet balance, reserved
+        # total, contributions and goals are null/absent.
+        wallets = {w['name']: w['balance'] for w in monthly['wallets']}
+        self.assertIsNone(wallets['Savings'])
+        self.assertIsNone(monthly['reservedBalance'])
+        self.assertIsNone(monthly['savingsContributions'])
+        self.assertIsNone(monthly['goals'])
+        self.assertFalse(monthly['netWorth']['includesSavingsAccounts'])
+        # Bank derived balance as of Jan 31: opening 1000 + incomes
+        # 2100 - bank-funded expenses (300 + 100 - 40 refund) + 2400
+        # borrowed principal = 5140. Card charge (50) never funded it.
+        self.assertEqual(wallets['Bank'], '5140.00')
+
+        # Net worth without savings: assets = bank 5140; liabilities =
+        # card 50 + borrowed principal 2400 -> net 2690.
+        self.assertEqual(monthly['netWorth']['assets'], '5140.00')
+        self.assertEqual(monthly['netWorth']['liabilities'], '2450.00')
+        self.assertEqual(monthly['netWorth']['net'], '2690.00')
+
+        # Opted in: savings figures appear and net worth rises by the
+        # savings balance (500) exactly.
+        opted = self.call('GET', 'analytics?preset=monthly&month=1&year=2026&includeSavings=1',
+                          200, headers=alice)
+        wallets2 = {w['name']: w['balance'] for w in opted['wallets']}
+        self.assertEqual(wallets2['Savings'], '500.00')
+        self.assertEqual(opted['reservedBalance'], '120.00')
+        self.assertEqual(opted['savingsContributions'], '25.00')
+        self.assertEqual(len(opted['goals']), 1)
+        self.assertEqual(opted['goals'][0]['currentAmount'], '25.00')
+        self.assertEqual(opted['netWorth']['assets'], '5640.00')
+        self.assertEqual(opted['netWorth']['net'], '3190.00')
+
+        # Daily preset pins one day; the Friday Rent day totals 700.
+        daily = self.call('GET', 'analytics?preset=daily&date=2026-01-02', 200, headers=alice)
+        self.assertEqual((daily['start'], daily['endExclusive'], daily['days']), ('2026-01-02', '2026-01-03', 1))
+        self.assertEqual(daily['totals']['expenses'], '700.00')
+        self.assertEqual(daily['weekdayPattern'][4]['amount'], '700.00')
+
+        # Weekly preset is Monday-anchored: Fri Jan 2 sits in the week
+        # starting Mon Dec 29 2025, so only Rent lands in that week.
+        weekly = self.call('GET', 'analytics?preset=weekly&date=2026-01-02', 200, headers=alice)
+        self.assertEqual((weekly['start'], weekly['endExclusive']), ('2025-12-29', '2026-01-05'))
+        self.assertEqual(weekly['totals']['expenses'], '700.00')
+
+        # A future month is incomplete too (period starts after today).
+        future = self.call('GET', 'analytics?preset=monthly&month=3&year=2026', 200, headers=alice)
+        self.assertFalse(future['complete'])
+        self.assertEqual(future['totals']['expenses'], '999.00')
+
+        # A closed past month is complete (December 2025).
+        closed = self.call('GET', 'analytics?preset=monthly&month=12&year=2025', 200, headers=alice)
+        self.assertTrue(closed['complete'])
+        self.assertEqual(closed['totals']['expenses'], '0.00')
+
+        # Yearly spans January + the March expense; custom spans an
+        # inclusive range (endExclusive = day after `end`); salary
+        # cycle anchors on the 1st.
+        yearly = self.call('GET', 'analytics?preset=yearly&year=2026', 200, headers=alice)
+        self.assertEqual(yearly['totals']['expenses'], '2109.00')
+        custom = self.call('GET', 'analytics?preset=custom&start=2026-01-05&end=2026-01-06', 200, headers=alice)
+        self.assertEqual((custom['start'], custom['endExclusive'], custom['days']),
+                         ('2026-01-05', '2026-01-07', 2))
+        self.assertEqual(custom['totals']['expenses'], '400.00')
+        salary = self.call('GET', 'analytics?preset=salary&date=2026-01-15', 200, headers=alice)
+        self.assertEqual((salary['start'], salary['endExclusive']), ('2026-01-01', '2026-02-01'))
+        self.assertEqual(salary['totals']['income'], '2100.00')
+
+        # Invalid periods are rejected; bob sees none of alice's data.
+        self.call('GET', 'analytics?preset=fortnightly', 400, headers=alice)
+        self.call('GET', 'analytics?preset=custom', 400, headers=alice)
+        self.call('GET', 'analytics?preset=custom&start=2026-02-01&end=2026-01-01', 400, headers=alice)
+        bob_view = self.call('GET', 'analytics?preset=monthly&month=1&year=2026', 200, headers=bob)
+        self.assertEqual(bob_view['totals'], {'income': '0.00', 'expenses': '0.00', 'net': '0.00'})
+        self.assertEqual(bob_view['wallets'], [])
+        self.assertEqual(bob_view['categories'], [])

@@ -4,6 +4,7 @@ import AccountSelect from '../workspace/AccountSelect';
 import { useSearchParams } from 'react-router-dom';
 import AdvancedFilters from '../components/Transactions/AdvancedFilters';
 import { apiService } from '../../services/api.js';
+import { formatMoney } from '../workspace/money';
 import { useState, useEffect } from "react";
 import {
     TextField,
@@ -113,8 +114,8 @@ const IncomeForm = ({ onSuccess }) => {
             const data = await apiService.income.getAll();
             setOriginalIncome(data.recentIncome);
             setRecentIncome(data.recentIncome);
-            setTotalMonthlyIncome(data.totalMonthlyIncome);
-            setTotalAllTimeIncome(data.totalIncome || 0);
+            setTotalMonthlyIncome(data.totalMonthlyIncome ?? 0);
+            setTotalAllTimeIncome(data.totalIncome ?? 0);
         } catch (error) {
             console.error(error);
         }
@@ -156,7 +157,7 @@ const IncomeForm = ({ onSuccess }) => {
                             <Box>
                                 <Typography variant="h6">Total Income (All Time)</Typography>
                                 <Typography variant="h3" fontWeight="bold">
-                                    ₹{totalAllTimeIncome.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    {formatMoney(totalAllTimeIncome)}
                                 </Typography>
                             </Box>
                             <MoneyIcon sx={{ fontSize: 60, opacity: 0.8 }} />
@@ -169,7 +170,7 @@ const IncomeForm = ({ onSuccess }) => {
                             <Box>
                                 <Typography variant="h6">This Month&apos;s Income</Typography>
                                 <Typography variant="h3" fontWeight="bold">
-                                    ₹{totalMonthlyIncome.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    {formatMoney(totalMonthlyIncome)}
                                 </Typography>
                             </Box>
                             <MoneyIcon sx={{ fontSize: 60, opacity: 0.8 }} />
@@ -259,7 +260,7 @@ const IncomeForm = ({ onSuccess }) => {
                                                 <TableCell>{row.paymentMethod}</TableCell>
                                                 <TableCell sx={{ color: 'text.secondary', maxWidth: 200, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{row.notes}</TableCell>
                                                 <TableCell align="right" sx={{ fontWeight: 'bold', color: 'success.main' }}>
-                                                    ₹{row.amount.toLocaleString('en-IN')}
+                                                    {formatMoney(row.amount)}
                                                 </TableCell>
                                                 <TableCell>
                                                     <Button onClick={event => { event.stopPropagation(); viewEntry(row.id); }}>Details</Button>

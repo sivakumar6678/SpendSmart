@@ -9,13 +9,17 @@ from uuid import uuid4
 from secrets import token_urlsafe
 from recovery import send_recovery_code
 from accounts import owned_account_id
-from money import finite_amount, positive_amount, nonnegative_amount
+from entry_changes import record_change, snapshot
+from allocations import approved_allocation_for
+from decimal import Decimal
+from money import ZERO_MONEY, finite_amount, positive_amount, nonnegative_amount
 from datetime import date, datetime, timedelta
 from collections import defaultdict
 from hashlib import sha256
 import os
 from extensions import db, jwt
-from models import RevokedSession, User, Transaction, Income, Budget, SavingGoal, Notification, Achievement, PasswordResetToken
+from models import (Account, RevokedSession, SavingsPocket, User, Transaction, Income, Budget,
+                    SavingGoal, Notification, Achievement, PasswordResetToken)
 
 api_bp = Blueprint('api', __name__)
 
@@ -79,6 +83,16 @@ def apply_pagination(query):
 def valid_budget_period(month, year):
     if type(month) is not int or type(year) is not int or not 1 <= month <= 12 or not 1 <= year <= 9998:
         raise ValueError("Invalid budget period")
+
+
+def expense_amount():
+    """Signed expense amount (Checkpoint 2.3): refunds (refund_of set)
+    count negative so spending totals net off; ordinary expenses positive.
+    Use for every SUM over Transaction.amount so refunds never inflate
+    spending and never masquerade as income."""
+    from sqlalchemy import case
+    return case((Transaction.refund_of.isnot(None), -Transaction.amount),
+                else_=Transaction.amount)
 
 
 # Login end point
@@ -236,22 +250,22 @@ def get_user_data():
     # Calculate all-time income and expenses for accurate balance
     total_income = db.session.query(db.func.sum(Income.amount)).filter(
         Income.user_id == user.id
-    ).scalar() or 0
+    ).scalar() or ZERO_MONEY
 
-    total_expenses = db.session.query(db.func.sum(Transaction.amount)).filter(
+    total_expenses = db.session.query(db.func.sum(expense_amount())).filter(
         Transaction.user_id == user.id
-    ).scalar() or 0
+    ).scalar() or ZERO_MONEY
 
     # Also calculate monthly for reference
     total_monthly_income = db.session.query(db.func.sum(Income.amount)).filter(
         Income.user_id == user.id,
         *month_bounds(Income.date, current_month, current_year)
-    ).scalar() or 0
+    ).scalar() or ZERO_MONEY
 
-    total_monthly_expenses = db.session.query(db.func.sum(Transaction.amount)).filter(
+    total_monthly_expenses = db.session.query(db.func.sum(expense_amount())).filter(
         Transaction.user_id == user.id,
         *month_bounds(Transaction.date, current_month, current_year)
-    ).scalar() or 0
+    ).scalar() or ZERO_MONEY
 
     # Get the recent transactions (last 5)
     recent_transactions = [
@@ -362,10 +376,11 @@ def add_income():
         date_received = datetime.strptime(data['date'], '%Y-%m-%d').date()
 
         # Create a new income entry and associate it with the user_id
+        # Checkpoint 2.2: trim-normalize labels so aggregates don't fragment.
         income_entry = Income(
             account_id=owned_account_id(user_id, data.get('accountId')),
             user_id=user_id,  # Use the user_id from the JWT token
-            source=data['source'],
+            source=data['source'].strip(),
             amount=amount,
             date=date_received,
             payment_method=data.get('paymentMethod', 'Bank Transfer'),
@@ -375,6 +390,9 @@ def add_income():
 
         # Add the income entry to the database and commit the transaction
         db.session.add(income_entry)
+        db.session.flush()
+        record_change(user_id, 'income', income_entry.id, 'create', None,
+                      snapshot(income_entry, 'income'))
         db.session.commit()
 
         # Return success response with the added income data
@@ -402,12 +420,12 @@ def get_user_income():
         total_income = db.session.query(db.func.sum(Income.amount)).filter(
             Income.user_id == user_id,
             Income.date >= first_day_of_month
-        ).scalar() or 0  # Default to 0.0 if no income for the month
+        ).scalar() or ZERO_MONEY  # Default to 0.0 if no income for the month
 
         # Calculate all-time total income
         all_time_income = db.session.query(db.func.sum(Income.amount)).filter(
             Income.user_id == user_id
-        ).scalar() or 0
+        ).scalar() or ZERO_MONEY
 
         # Get all income entries
         recent_income = Income.query.filter(Income.user_id == user_id).order_by(Income.date.desc()).all()
@@ -451,10 +469,11 @@ def add_expense():
         date_spent = datetime.strptime(data['date'], '%Y-%m-%d').date()
 
         # Create a new expense entry associated with the authenticated user
+        # Checkpoint 2.2: trim-normalize labels so aggregates don't fragment.
         expense_entry = Transaction(
             account_id=owned_account_id(user_id, data.get('accountId')),
             user_id=user_id,  # Use the user_id from the JWT token
-            category=data['category'],
+            category=data['category'].strip(),
             amount=amount,
             date=date_spent,
             payment_method=data['paymentMethod'],
@@ -464,6 +483,9 @@ def add_expense():
 
         # Add the expense entry to the database and commit the transaction
         db.session.add(expense_entry)
+        db.session.flush()
+        record_change(user_id, 'expense', expense_entry.id, 'create', None,
+                      snapshot(expense_entry, 'expense'))
         db.session.commit()
 
         # Return success response with the added expense data
@@ -488,15 +510,15 @@ def get_user_expenses():
         today = datetime.today()
         first_day_of_month = today.replace(day=1)
         
-        total_expenses = db.session.query(db.func.sum(Transaction.amount)).filter(
+        total_expenses = db.session.query(db.func.sum(expense_amount())).filter(
             Transaction.user_id == user_id,
             Transaction.date >= first_day_of_month
-        ).scalar() or 0  # Default to 0.0 if no expenses for the month
+        ).scalar() or ZERO_MONEY  # Default to 0.0 if no expenses for the month
 
         # Calculate all-time total expenses
-        all_time_expenses = db.session.query(db.func.sum(Transaction.amount)).filter(
+        all_time_expenses = db.session.query(db.func.sum(expense_amount())).filter(
             Transaction.user_id == user_id
-        ).scalar() or 0
+        ).scalar() or ZERO_MONEY
 
         # Get all expense entries
         recent_expenses = Transaction.query.filter(
@@ -509,6 +531,7 @@ def get_user_expenses():
             'accountId': expense.account_id,
             'category': expense.category,
             'amount': expense.amount,
+            'refundOf': expense.refund_of, 'cardId': expense.card_id,
             'paymentMethod': expense.payment_method,
             'notes': expense.notes,
             'otherSource': expense.other_source,
@@ -529,14 +552,51 @@ def get_user_expenses():
 # BUDGET ROUTES
 # =============================================
 
-def create_notification(user_id, message, notification_type='info'):
-    """Helper to create a notification."""
+def create_notification(user_id, message, notification_type='info', dedupe_key=None):
+    """Helper to create a notification.
+
+    Checkpoint 1C.2: when dedupe_key is given the notification is a
+    singleton per (user, key) — an existing row wins and nothing is added.
+    A nested savepoint makes concurrent inserts safe: a lost race rolls
+    back only the duplicate, never the caller's transaction.
+    Returns True if a new notification was added.
+    """
+    if dedupe_key is not None:
+        existing = Notification.query.filter_by(
+            user_id=user_id, dedupe_key=dedupe_key).first()
+        if existing is not None:
+            return False
     notification = Notification(
         user_id=user_id,
         message=message,
-        type=notification_type
+        type=notification_type,
+        dedupe_key=dedupe_key,
     )
-    db.session.add(notification)
+    if dedupe_key is None:
+        db.session.add(notification)
+        return True
+    try:
+        with db.session.begin_nested():
+            db.session.add(notification)
+            db.session.flush()
+    except IntegrityError:
+        db.session.expunge(notification)
+        return False
+    return True
+
+
+def _budget_view(budget):
+    carried = budget.carried_from_previous or ZERO_MONEY
+    return {
+        'id': budget.id,
+        'category': budget.category or '',
+        'amount': budget.amount,
+        # Checkpoint 3.2: effective limit includes carried-forward money.
+        'carriedFromPrevious': carried,
+        'effectiveAmount': budget.amount + carried,
+        'month': budget.month,
+        'year': budget.year,
+    }
 
 
 @api_bp.route('/budgets', methods=['GET'])
@@ -545,13 +605,7 @@ def get_budgets():
     user_id = get_jwt_identity()
     budgets = Budget.query.filter_by(user_id=user_id).all()
     return jsonify({
-        'budgets': [{
-            'id': b.id,
-            'category': b.category or '',
-            'amount': b.amount,
-            'month': b.month,
-            'year': b.year
-        } for b in budgets]
+        'budgets': [_budget_view(b) for b in budgets]
     }), 200
 
 
@@ -591,13 +645,12 @@ def add_budget():
         create_notification(user_id, f"Budget created: ₹{budget.amount} for {budget.category or 'Total'}", 'budget_created')
         db.session.commit()
 
-        return jsonify({
-            'id': budget.id,
-            'category': budget.category or '',
-            'amount': budget.amount,
-            'month': budget.month,
-            'year': budget.year
-        }), 201
+        return jsonify(_budget_view(budget)), 201
+    except IntegrityError:
+        # Checkpoint 1C.2 backstop: UNIQUE(user_id, category_key, month, year)
+        # fired despite the locked pre-check (e.g. concurrent create).
+        db.session.rollback()
+        return jsonify(error='A budget already exists for this category and month. Edit it instead.'), 409
     except (ValueError, TypeError):
         db.session.rollback()
         return jsonify(error='Enter valid amounts, dates and periods'), 400
@@ -638,13 +691,11 @@ def update_budget(budget_id):
         valid_budget_period(budget.month, budget.year)
         db.session.commit()
 
-        return jsonify({
-            'id': budget.id,
-            'category': budget.category or '',
-            'amount': budget.amount,
-            'month': budget.month,
-            'year': budget.year
-        }), 200
+        return jsonify(_budget_view(budget)), 200
+    except IntegrityError:
+        # Checkpoint 1C.2 backstop (see add_budget).
+        db.session.rollback()
+        return jsonify(error='A budget already exists for this category and month. Edit it instead.'), 409
     except (ValueError, TypeError):
         db.session.rollback()
         return jsonify(error='Enter valid amounts, dates and periods'), 400
@@ -652,6 +703,93 @@ def update_budget(budget_id):
         db.session.rollback()
         current_app.logger.exception('Database operation failed')
         return jsonify(error='Could not complete the request'), 500
+
+
+@api_bp.route('/budgets/<int:budget_id>/rollover', methods=['POST'])
+@jwt_required()
+def rollover_budget(budget_id):
+    """Checkpoint 3.2: explicitly carry unused budget forward one month.
+
+    Carries min(requested, remaining) where remaining = effective limit
+    (amount + already-carried) - spent this month, clamped at zero.
+    The carried sum is deducted from this budget's own amount and added
+    to next month's same-category budget (created with amount 0 own
+    envelope if missing). Overspent budgets carry nothing (400).
+    Returns the target month's budget view.
+    """
+    user_id = get_jwt_identity()
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify(error="Expected a JSON object"), 400
+    try:
+        User.query.filter_by(id=user_id).with_for_update().first()
+        budget = Budget.query.filter_by(id=budget_id, user_id=user_id).first()
+        if not budget:
+            return jsonify(error='Budget not found'), 404
+
+        effective = budget.amount + (budget.carried_from_previous or ZERO_MONEY)
+        spent = _get_budget_spent(user_id, budget, budget.month, budget.year)
+        remaining = effective - spent
+        if remaining <= 0:
+            db.session.rollback()
+            return jsonify(error='Nothing unused to carry forward: this budget is fully spent or overspent.'), 400
+
+        requested_raw = data.get('amount')
+        if requested_raw in (None, ''):
+            carry = remaining
+        else:
+            carry = positive_amount(requested_raw)
+            if carry > remaining:
+                db.session.rollback()
+                return jsonify(error='Carry amount exceeds the unused budget.'), 400
+
+        next_month = budget.month + 1 if budget.month < 12 else 1
+        next_year = budget.year if budget.month < 12 else budget.year + 1
+        valid_budget_period(next_month, next_year)
+
+        category_key = (budget.category or '').strip().lower()
+        target = Budget.query.filter(
+            Budget.user_id == user_id, Budget.month == next_month, Budget.year == next_year,
+            db.func.lower(db.func.trim(db.func.coalesce(Budget.category, ''))) == category_key
+        ).with_for_update().first()
+        if target is None:
+            target = Budget(user_id=user_id, category=budget.category or '',
+                            amount=ZERO_MONEY, carried_from_previous=carry,
+                            month=next_month, year=next_year)
+            db.session.add(target)
+        else:
+            target.carried_from_previous = (target.carried_from_previous or ZERO_MONEY) + carry
+
+        # Deduct from the source's own envelope (effective stays honest:
+        # carried portions already received are not re-carryable twice
+        # because remaining above nets spent against the full effective).
+        new_own = budget.amount - carry
+        if new_own < 0:
+            # Carry exceeds own envelope: draw down carried-in money first
+            # by reducing effective via own amount floor at zero, and
+            # reduce carried_from_previous by the excess.
+            excess = -new_own
+            new_carried = (budget.carried_from_previous or ZERO_MONEY) - excess
+            if new_carried < 0:
+                db.session.rollback()
+                return jsonify(error='Carry amount exceeds the unused budget.'), 400
+            budget.carried_from_previous = new_carried
+            new_own = ZERO_MONEY
+        budget.amount = new_own
+        db.session.commit()
+        return jsonify(_budget_view(target)), 200
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify(error='A budget already exists for this category and month. Edit it instead.'), 409
+    except (ValueError, TypeError):
+        db.session.rollback()
+        return jsonify(error='Enter a valid carry-forward amount'), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Budget rollover failed')
+        return jsonify(error='Could not carry the budget forward'), 500
 
 
 @api_bp.route('/budgets/<int:budget_id>', methods=['DELETE'])
@@ -691,23 +829,30 @@ def budget_analysis():
     analysis = []
     for budget in budgets:
         # Calculate spending for this category
-        query = db.session.query(db.func.sum(Transaction.amount)).filter(
+        query = db.session.query(db.func.sum(expense_amount())).filter(
             Transaction.user_id == user_id,
             *month_bounds(Transaction.date, current_month, current_year)
         )
         if budget.category:
             query = query.filter(Transaction.category == budget.category)
 
-        spent = query.scalar() or 0
-        remaining = budget.amount - spent
-        percentage = (spent / budget.amount * 100) if budget.amount > 0 else 0
+        spent = query.scalar() or ZERO_MONEY
+        # Checkpoint 3.2: effective limit = own envelope + carried-forward.
+        carried = budget.carried_from_previous or ZERO_MONEY
+        effective = budget.amount + carried
+        remaining = effective - spent
+        percentage = (spent / effective * 100) if effective > 0 else Decimal('0')
 
         analysis.append({
             'category': budget.category or 'Total',
             'budgeted': budget.amount,
+            'carriedFromPrevious': carried,
+            'effectiveLimit': effective,
             'spent': spent,
             'remaining': remaining,
-            'percentage': round(percentage, 1)
+            # Percentages are ratios, not money: keep them JSON numbers
+            # (Checkpoint 1C.1 covers monetary fields only).
+            'percentage': float(round(percentage, 1))
         })
 
         if refresh_notifications and percentage >= 90:
@@ -715,9 +860,13 @@ def budget_analysis():
             kind = 'budget_exceeded' if limit_reached else 'budget_warning'
             status = 'reached its limit' if limit_reached else 'is at least 90% used'
             message = f"{budget.category or 'Total'} budget for {current_year}-{current_month:02d} {status}."
-            existing = Notification.query.filter_by(user_id=user_id, type=kind, message=message).with_for_update().first()
-            if existing is None:
-                create_notification(user_id, message, kind)
+            # Singleton per budget+period+kind (Checkpoint 1C.2). The user
+            # row lock above serializes callers; the dedupe_key unique
+            # constraint is the backstop, and create_notification is
+            # savepoint-safe if a race still slips through.
+            create_notification(
+                user_id, message, kind,
+                dedupe_key=f'budget:{budget.id}:{current_year}-{current_month:02d}:{kind}')
 
     if refresh_notifications:
         db.session.commit()
@@ -729,21 +878,76 @@ def budget_analysis():
 # SAVING GOALS ROUTES
 # =============================================
 
+def _goal_view(goal):
+    """Checkpoint 3.3: goal payload plus derived monthly contribution plan.
+
+    Plan = ceil(remaining / whole months until target_date), computed
+    live — never stored. Past-due incomplete goals report the full
+    remainder due now (months_remaining 0)."""
+    today = datetime.now().date()
+    remaining = goal.target_amount - goal.current_amount
+    if remaining < 0:
+        remaining = ZERO_MONEY
+    months = (goal.target_date.year - today.year) * 12 + (goal.target_date.month - today.month)
+    if goal.target_date.day > today.day:
+        months += 1
+    if goal.completed:
+        monthly = ZERO_MONEY
+    elif months <= 0:
+        monthly = remaining
+    else:
+        monthly = (remaining / Decimal(months)).quantize(Decimal('0.01'), rounding='ROUND_CEILING')
+    return {
+        'id': goal.id,
+        'title': goal.title,
+        'target_amount': goal.target_amount,
+        'current_amount': goal.current_amount,
+        'target_date': goal.target_date.strftime('%Y-%m-%d'),
+        'completed': goal.completed,
+        'priority': goal.priority,
+        'pocket_id': goal.pocket_id,
+        'kind': goal.kind,
+        'remaining_amount': remaining,
+        'months_remaining': max(months, 0),
+        'suggested_monthly': monthly,
+    }
+
+
+def _parse_goal_priority(data, default):
+    raw = data.get('priority', default)
+    if type(raw) is not int or not 1 <= raw <= 5:
+        raise ValueError('Priority must be a whole number from 1 (highest) to 5 (lowest)')
+    return raw
+
+
+def _parse_goal_pocket(user_id, data, default=None):
+    raw = data.get('pocketId', default)
+    if raw in (None, ''):
+        return None
+    if type(raw) is not int:
+        raise ValueError('Choose a savings pocket you own')
+    pocket = SavingsPocket.query.filter_by(id=raw, user_id=user_id).first()
+    if pocket is None:
+        raise ValueError('Choose a savings pocket you own')
+    return pocket.id
+
+
+def _parse_goal_kind(data, default='goal'):
+    raw = data.get('kind', default)
+    if raw not in ('goal', 'emergency_fund'):
+        raise ValueError('Goal kind must be goal or emergency_fund')
+    return raw
+
+
 @api_bp.route('/saving-goals', methods=['GET'])
 @jwt_required()
 def get_saving_goals():
     user_id = get_jwt_identity()
-    goals = SavingGoal.query.filter_by(user_id=user_id).order_by(SavingGoal.created_at.desc()).all()
-    return jsonify({
-        'saving_goals': [{
-            'id': g.id,
-            'title': g.title,
-            'target_amount': g.target_amount,
-            'current_amount': g.current_amount,
-            'target_date': g.target_date.strftime('%Y-%m-%d'),
-            'completed': g.completed
-        } for g in goals]
-    }), 200
+    # Checkpoint 3.3: highest priority first, then nearest deadline.
+    goals = SavingGoal.query.filter_by(user_id=user_id).order_by(
+        SavingGoal.priority.asc(), SavingGoal.target_date.asc(),
+        SavingGoal.created_at.desc()).all()
+    return jsonify({'saving_goals': [_goal_view(g) for g in goals]}), 200
 
 
 @api_bp.route('/saving-goals', methods=['POST'])
@@ -760,10 +964,13 @@ def add_saving_goal():
     try:
         goal = SavingGoal(
             user_id=user_id,
-            title=data['title'],
+            title=data['title'].strip() if isinstance(data['title'], str) else data['title'],
             target_amount=positive_amount(data['target_amount']),
             current_amount=nonnegative_amount(data.get('current_amount', 0)),
             target_date=datetime.strptime(data['target_date'], '%Y-%m-%d').date(),
+            priority=_parse_goal_priority(data, 3),
+            pocket_id=_parse_goal_pocket(user_id, data),
+            kind=_parse_goal_kind(data),
             completed=False
         )
         goal.completed = goal.current_amount >= goal.target_amount
@@ -772,14 +979,7 @@ def add_saving_goal():
         create_notification(user_id, f"🎯 New saving goal created: {goal.title} - ₹{goal.target_amount}", 'goal_created')
         db.session.commit()
 
-        return jsonify({
-            'id': goal.id,
-            'title': goal.title,
-            'target_amount': goal.target_amount,
-            'current_amount': goal.current_amount,
-            'target_date': goal.target_date.strftime('%Y-%m-%d'),
-            'completed': goal.completed
-        }), 201
+        return jsonify(_goal_view(goal)), 201
     except (ValueError, TypeError):
         db.session.rollback()
         return jsonify(error='Enter valid amounts, dates and periods'), 400
@@ -802,29 +1002,35 @@ def update_saving_goal(goal_id):
     if not isinstance(data, dict):
         return jsonify(error="Expected a JSON object"), 400
     try:
-        goal.title = data.get('title', goal.title)
+        # Serialize with other per-user dedupe writes (Checkpoint 1C.2);
+        # SQLite ignores FOR UPDATE, MySQL serializes on the user row.
+        User.query.filter_by(id=user_id).with_for_update().first()
+        _title = data.get('title', goal.title)
+        goal.title = _title.strip() if isinstance(_title, str) else _title
         goal.target_amount = positive_amount(data.get('target_amount', goal.target_amount))
         goal.current_amount = nonnegative_amount(data.get('current_amount', goal.current_amount))
         if data.get('target_date'):
             goal.target_date = datetime.strptime(data['target_date'], '%Y-%m-%d').date()
+        if 'priority' in data:
+            goal.priority = _parse_goal_priority(data, goal.priority)
+        if 'pocketId' in data:
+            goal.pocket_id = _parse_goal_pocket(user_id, data, goal.pocket_id)
+        if 'kind' in data:
+            goal.kind = _parse_goal_kind(data, goal.kind)
 
         was_completed = goal.completed
         goal.completed = goal.current_amount >= goal.target_amount
         if goal.completed and not was_completed:
             message = f"You reached your saving goal: {goal.title}!"
-            if not Notification.query.filter_by(user_id=user_id, message=message, type='goal_completed').first():
-                create_notification(user_id, message, 'goal_completed')
+            # Singleton per goal (Checkpoint 1C.2): re-completing after
+            # lowering does not spam a second notification for the same
+            # goal, matching the previous existence-check behavior.
+            create_notification(user_id, message, 'goal_completed',
+                                dedupe_key=f'goal_completed:{goal.id}')
 
         db.session.commit()
 
-        return jsonify({
-            'id': goal.id,
-            'title': goal.title,
-            'target_amount': goal.target_amount,
-            'current_amount': goal.current_amount,
-            'target_date': goal.target_date.strftime('%Y-%m-%d'),
-            'completed': goal.completed
-        }), 200
+        return jsonify(_goal_view(goal)), 200
     except (ValueError, TypeError):
         db.session.rollback()
         return jsonify(error='Enter valid amounts, dates and periods'), 400
@@ -851,6 +1057,88 @@ def delete_saving_goal(goal_id):
         db.session.rollback()
         current_app.logger.exception('Database operation failed')
         return jsonify(error='Could not complete the request'), 500
+
+
+# Checkpoint 3.3: essential expenses for emergency-fund coverage.
+# Fixed, documented category set (case-insensitive); refunds net via
+# the signed expense_amount() expression.
+ESSENTIAL_CATEGORIES = ('bills', 'utilities', 'rent', 'housing', 'health',
+                        'medical', 'transport', 'education', 'insurance', 'food')
+
+
+@api_bp.route('/emergency-fund/coverage', methods=['GET'])
+@jwt_required()
+def emergency_fund_coverage():
+    """Coverage calculator (read-only; suggestions never auto-apply).
+
+    Essential monthly spend = average signed spend in ESSENTIAL_CATEGORIES
+    over the last 3 complete calendar months. Target = that average ×
+    target_months (query param, 1..24, default 6). Current emergency
+    savings = emergency_fund goals' current + positive balances of
+    savings-kind accounts + pocket reservations held on savings accounts
+    (counted once — pockets reserve inside accounts, never add money).
+    Gap = max(target - current, 0)."""
+    user_id = get_jwt_identity()
+    try:
+        target_months = int(request.args.get('targetMonths', 6))
+        if not 1 <= target_months <= 24:
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify(error='Target months must be between 1 and 24'), 400
+
+    today = datetime.now().date()
+    window_months = []
+    year, month = today.year, today.month
+    for _ in range(3):
+        month -= 1
+        if month == 0:
+            month, year = 12, year - 1
+        window_months.append((month, year))
+
+    monthly_essentials = []
+    for win_month, win_year in window_months:
+        query = db.session.query(db.func.sum(expense_amount())).filter(
+            Transaction.user_id == user_id,
+            *month_bounds(Transaction.date, win_month, win_year),
+            db.func.lower(db.func.trim(Transaction.category)).in_(ESSENTIAL_CATEGORIES))
+        monthly_essentials.append(query.scalar() or ZERO_MONEY)
+    average = (sum(monthly_essentials, ZERO_MONEY) / Decimal(3)).quantize(Decimal('0.01'))
+    target = (average * Decimal(target_months)).quantize(Decimal('0.01'))
+
+    goal_current = db.session.query(db.func.sum(SavingGoal.current_amount)).filter(
+        SavingGoal.user_id == user_id, SavingGoal.kind == 'emergency_fund').scalar() or ZERO_MONEY
+
+    from accounts import _account_balances
+    balances = _account_balances(user_id, today)
+    savings_accounts = Account.query.filter_by(user_id=user_id, kind='savings').all()
+    savings_balances = sum((max(balances.get(a.id, ZERO_MONEY), ZERO_MONEY)
+                            for a in savings_accounts), ZERO_MONEY)
+    savings_account_ids = {a.id for a in savings_accounts}
+    pocket_reserved = ZERO_MONEY
+    if savings_account_ids:
+        pocket_reserved = db.session.query(db.func.sum(SavingsPocket.reserved_amount)).filter(
+            SavingsPocket.user_id == user_id,
+            SavingsPocket.account_id.in_(savings_account_ids)).scalar() or ZERO_MONEY
+
+    current = goal_current + savings_balances + pocket_reserved
+    gap = target - current
+    if gap < 0:
+        gap = ZERO_MONEY
+    months_covered = float((current / average).quantize(Decimal('0.1'))) if average > 0 else 0.0
+    return jsonify({
+        'essentialCategories': list(ESSENTIAL_CATEGORIES),
+        'windowMonths': [f'{y}-{m:02d}' for m, y in window_months],
+        'monthlyEssentials': monthly_essentials,
+        'averageMonthlyEssential': average,
+        'targetMonths': target_months,
+        'targetAmount': target,
+        'goalCurrent': goal_current,
+        'savingsAccountBalances': savings_balances,
+        'pocketReservedOnSavings': pocket_reserved,
+        'currentEmergencySavings': current,
+        'monthsCovered': months_covered,
+        'gapAmount': gap,
+    }), 200
 
 
 # =============================================
@@ -951,14 +1239,14 @@ def _check_and_award_achievements(user_id):
         if budgets:
             all_under = True
             for budget in budgets:
-                query = db.session.query(db.func.sum(Transaction.amount)).filter(
+                query = db.session.query(db.func.sum(expense_amount())).filter(
                     Transaction.user_id == user_id,
                     *month_bounds(Transaction.date, current_month, current_year)
                 )
                 if budget.category:
                     query = query.filter(Transaction.category == budget.category)
-                spent = query.scalar() or 0
-                if spent > budget.amount:
+                spent = query.scalar() or ZERO_MONEY
+                if spent > budget.amount + (budget.carried_from_previous or ZERO_MONEY):
                     all_under = False
                     break
             if all_under:
@@ -977,12 +1265,12 @@ def _check_and_award_achievements(user_id):
         total_income = db.session.query(db.func.sum(Income.amount)).filter(
             Income.user_id == user_id,
             *month_bounds(Income.date, current_month, current_year)
-        ).scalar() or 0
+        ).scalar() or ZERO_MONEY
 
-        total_expenses = db.session.query(db.func.sum(Transaction.amount)).filter(
+        total_expenses = db.session.query(db.func.sum(expense_amount())).filter(
             Transaction.user_id == user_id,
             *month_bounds(Transaction.date, current_month, current_year)
-        ).scalar() or 0
+        ).scalar() or ZERO_MONEY
 
         if total_income > 0 and total_income > total_expenses:
             _award_achievement(user_id, 'perfect_month', 'Perfect Month',
@@ -1002,15 +1290,30 @@ def _check_and_award_achievements(user_id):
 
 
 def _award_achievement(user_id, badge_type, title, description):
-    """Award an achievement and create a notification."""
+    """Award an achievement and create a notification (Checkpoint 1C.2).
+
+    Idempotent: UNIQUE(user_id, badge_type) plus a savepoint means a
+    repeated/concurrent award adds nothing and never aborts the caller.
+    Returns True only when the badge was newly awarded.
+    """
+    if Achievement.query.filter_by(user_id=user_id, badge_type=badge_type).first() is not None:
+        return False
     achievement = Achievement(
         user_id=user_id,
         title=title,
         description=description,
         badge_type=badge_type
     )
-    db.session.add(achievement)
-    create_notification(user_id, f"🏆 Achievement unlocked: {title}!", 'achievement')
+    try:
+        with db.session.begin_nested():
+            db.session.add(achievement)
+            db.session.flush()
+    except IntegrityError:
+        db.session.expunge(achievement)
+        return False
+    create_notification(user_id, f"🏆 Achievement unlocked: {title}!", 'achievement',
+                        dedupe_key=f'achievement:{badge_type}')
+    return True
 
 
 # =============================================
@@ -1030,12 +1333,12 @@ def get_financial_insights():
     total_income = db.session.query(db.func.sum(Income.amount)).filter(
         Income.user_id == user_id,
         *month_bounds(Income.date, current_month, current_year)
-    ).scalar() or 0
+    ).scalar() or ZERO_MONEY
 
-    total_expenses = db.session.query(db.func.sum(Transaction.amount)).filter(
+    total_expenses = db.session.query(db.func.sum(expense_amount())).filter(
         Transaction.user_id == user_id,
         *month_bounds(Transaction.date, current_month, current_year)
-    ).scalar() or 0
+    ).scalar() or ZERO_MONEY
 
     # 1. Savings rate
     if total_income > 0:
@@ -1062,7 +1365,7 @@ def get_financial_insights():
     # 2. Top expense category
     top_category = db.session.query(
         Transaction.category,
-        db.func.sum(Transaction.amount).label('total')
+        db.func.sum(expense_amount()).label('total')
     ).filter(
         Transaction.user_id == user_id,
         *month_bounds(Transaction.date, current_month, current_year)
@@ -1080,10 +1383,10 @@ def get_financial_insights():
     prev_month = current_month - 1 if current_month > 1 else 12
     prev_year = current_year if current_month > 1 else current_year - 1
 
-    prev_expenses = db.session.query(db.func.sum(Transaction.amount)).filter(
+    prev_expenses = db.session.query(db.func.sum(expense_amount())).filter(
         Transaction.user_id == user_id,
         *month_bounds(Transaction.date, prev_month, prev_year)
-    ).scalar() or 0
+    ).scalar() or ZERO_MONEY
 
     if prev_expenses > 0:
         change = ((total_expenses - prev_expenses) / prev_expenses) * 100
@@ -1103,7 +1406,7 @@ def get_financial_insights():
     # 4. Budget adherence insight
     budgets = Budget.query.filter_by(user_id=user_id, month=current_month, year=current_year).all()
     if budgets:
-        on_track = sum(1 for b in budgets if _get_budget_spent(user_id, b, current_month, current_year) <= b.amount)
+        on_track = sum(1 for b in budgets if _get_budget_spent(user_id, b, current_month, current_year) <= b.amount + (b.carried_from_previous or ZERO_MONEY))
         insights.append({
             'type': 'positive' if on_track == len(budgets) else 'suggestion',
             'title': 'Budget Adherence',
@@ -1122,13 +1425,13 @@ def get_financial_insights():
 
 
 def _get_budget_spent(user_id, budget, month, year):
-    query = db.session.query(db.func.sum(Transaction.amount)).filter(
+    query = db.session.query(db.func.sum(expense_amount())).filter(
         Transaction.user_id == user_id,
         *month_bounds(Transaction.date, month, year)
     )
     if budget.category:
         query = query.filter(Transaction.category == budget.category)
-    return query.scalar() or 0
+    return query.scalar() or ZERO_MONEY
 
 
 # =============================================
@@ -1144,20 +1447,20 @@ def payment_method_analysis():
 
     results = db.session.query(
         Transaction.payment_method,
-        db.func.sum(Transaction.amount).label('total'),
+        db.func.sum(expense_amount()).label('total'),
         db.func.count(Transaction.id).label('count')
     ).filter(
         Transaction.user_id == user_id,
         *month_bounds(Transaction.date, current_month, current_year)
     ).group_by(Transaction.payment_method).all()
 
-    total_spent = sum(r.total for r in results) if results else 0
+    total_spent = sum(r.total for r in results) if results else ZERO_MONEY
 
     analysis = [{
         'method': r.payment_method,
         'total': r.total,
         'count': r.count,
-        'percentage': round((r.total / total_spent * 100) if total_spent > 0 else 0, 1)
+        'percentage': float(round((r.total / total_spent * 100) if total_spent > 0 else Decimal('0'), 1))
     } for r in results]
 
     return jsonify({'payment_method_analysis': analysis}), 200
@@ -1180,7 +1483,9 @@ def update_transaction(transaction_id):
     if not isinstance(data, dict):
         return jsonify(error="Expected a JSON object"), 400
     try:
-        transaction.category = data.get('category', transaction.category)
+        _before_txn = snapshot(transaction, 'expense')
+        _category = data.get('category', transaction.category)
+        transaction.category = _category.strip() if isinstance(_category, str) else _category
         if 'accountId' in data:
             transaction.account_id = owned_account_id(user_id, data['accountId'])
         transaction.amount = positive_amount(data.get('amount', transaction.amount))
@@ -1189,6 +1494,9 @@ def update_transaction(transaction_id):
         transaction.payment_method = data.get('paymentMethod', data.get('payment_method', transaction.payment_method))
         transaction.notes = data.get('notes', transaction.notes)
         transaction.other_source = data.get('otherSource', transaction.other_source)
+        db.session.flush()
+        record_change(user_id, 'expense', transaction.id, 'update', _before_txn,
+                      snapshot(transaction, 'expense'))
         db.session.commit()
 
         return jsonify({
@@ -1218,14 +1526,78 @@ def delete_transaction(transaction_id):
     if not transaction:
         return jsonify({'error': 'Transaction not found'}), 404
 
+    # Checkpoint 2.3: an original expense with linked refunds cannot be
+    # deleted out from under them; delete the refunds first.
+    if transaction.refund_of is None and Transaction.query.filter_by(
+            user_id=user_id, refund_of=transaction.id).first():
+        return jsonify(error='This expense has refunds. Delete its refunds first.'), 409
+
     try:
+        _before_delete_txn = snapshot(transaction, 'expense')
         db.session.delete(transaction)
+        db.session.flush()
+        record_change(user_id, 'expense', transaction_id, 'delete', _before_delete_txn, None)
         db.session.commit()
         return jsonify({'message': 'Transaction deleted successfully'}), 200
     except Exception:
         db.session.rollback()
         current_app.logger.exception('Database operation failed')
         return jsonify(error='Could not complete the request'), 500
+
+
+@api_bp.route('/transactions/<int:transaction_id>/refund', methods=['POST'])
+@jwt_required()
+def refund_transaction(transaction_id):
+    """Checkpoint 2.3: refund (part of) an owned ordinary expense.
+
+    Creates a linked Transaction with refund_of set; category, account
+    and payment method inherit from the original. Amount must be
+    positive and no more than the not-yet-refunded remainder.
+    """
+    user_id = get_jwt_identity()
+    original = Transaction.query.filter_by(id=transaction_id, user_id=user_id).first()
+    if not original:
+        return jsonify({'error': 'Transaction not found'}), 404
+    if original.refund_of is not None:
+        return jsonify(error='A refund cannot itself be refunded.'), 400
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error='Expected a JSON object'), 400
+    try:
+        amount = positive_amount(data.get('amount', original.amount))
+        refund_date = (datetime.strptime(data['date'], '%Y-%m-%d').date()
+                       if data.get('date') else date.today())
+        already_refunded = db.session.query(db.func.sum(Transaction.amount)).filter(
+            Transaction.user_id == user_id, Transaction.refund_of == original.id
+        ).scalar() or ZERO_MONEY
+        if amount > original.amount - already_refunded:
+            return jsonify(error='Refund exceeds the remaining refundable amount.'), 400
+        refund = Transaction(
+            user_id=user_id,
+            account_id=original.account_id,
+            refund_of=original.id,
+            category=original.category,
+            amount=amount,
+            date=refund_date,
+            payment_method=original.payment_method,
+            notes=data.get('notes', ''),
+            other_source=original.other_source,
+        )
+        db.session.add(refund)
+        db.session.flush()
+        record_change(user_id, 'expense', refund.id, 'create', None,
+                      snapshot(refund, 'expense'))
+        db.session.commit()
+        return jsonify(id=refund.id, refundOf=refund.refund_of, amount=refund.amount,
+                       category=refund.category, date=refund.date.isoformat()), 201
+    except (ValueError, TypeError):
+        db.session.rollback()
+        return jsonify(error='Enter a positive refund amount and a valid date'), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('Refund failed')
+        return jsonify(error='Could not record the refund'), 500
 
 
 @api_bp.route('/transactions/filter', methods=['GET'])
@@ -1262,6 +1634,7 @@ def filter_transactions():
             'accountId': t.account_id,
             'category': t.category,
             'amount': t.amount,
+            'refundOf': t.refund_of, 'cardId': t.card_id,
             'date': t.date.strftime('%Y-%m-%d'),
             'paymentMethod': t.payment_method,
             'notes': t.notes
@@ -1285,8 +1658,17 @@ def update_income(income_id):
     data = request.get_json()
     if not isinstance(data, dict):
         return jsonify(error="Expected a JSON object"), 400
+    # Checkpoint 3.1: an income with an approved allocation has its
+    # amount/date/account/source locked (plans snapshot against them).
+    # Notes and payment method stay editable.
+    if approved_allocation_for(user_id, income.id):
+        locked_fields = ('amount', 'date', 'accountId', 'source')
+        if any(field in data for field in locked_fields):
+            return jsonify(error='This income has an approved allocation; its amount, date, account and source are locked.'), 409
     try:
-        income.source = data.get('source', income.source)
+        _before_income = snapshot(income, 'income')
+        _source = data.get('source', income.source)
+        income.source = _source.strip() if isinstance(_source, str) else _source
         if 'accountId' in data:
             income.account_id = owned_account_id(user_id, data['accountId'])
         income.amount = positive_amount(data.get('amount', income.amount))
@@ -1295,6 +1677,9 @@ def update_income(income_id):
         income.payment_method = data.get('paymentMethod', data.get('payment_method', income.payment_method))
         income.notes = data.get('notes', income.notes)
         income.other_source = data.get('otherSource', income.other_source)
+        db.session.flush()
+        record_change(user_id, 'income', income.id, 'update', _before_income,
+                      snapshot(income, 'income'))
         db.session.commit()
 
         return jsonify({
@@ -1324,8 +1709,16 @@ def delete_income(income_id):
     if not income:
         return jsonify({'error': 'Income not found'}), 404
 
+    # Checkpoint 3.1: approved allocations are permanent records; deleting
+    # their income would orphan applied pocket/goal/budget effects.
+    if approved_allocation_for(user_id, income.id):
+        return jsonify(error='This income has an approved allocation and cannot be deleted.'), 409
+
     try:
+        _before_delete_income = snapshot(income, 'income')
         db.session.delete(income)
+        db.session.flush()
+        record_change(user_id, 'income', income_id, 'delete', _before_delete_income, None)
         db.session.commit()
         return jsonify({'message': 'Income deleted successfully'}), 200
     except Exception:
@@ -1392,7 +1785,8 @@ def overview():
     expenses = Transaction.query.filter_by(user_id=user_id)
 
     def total(query, model):
-        return query.with_entities(db.func.sum(model.amount)).scalar() or 0
+        amount = expense_amount() if model is Transaction else model.amount
+        return query.with_entities(db.func.sum(amount)).scalar() or ZERO_MONEY
 
     opening = total(income.filter(Income.date < start), Income) - total(expenses.filter(Transaction.date < start), Transaction)
     month_income = income.filter(*month_bounds(Income.date, month, year))
@@ -1410,7 +1804,9 @@ def overview():
              paymentMethod=item.payment_method, notes=item.notes)
         for item in month_income.order_by(Income.date.desc(), Income.id.desc()).limit(8)
     ] + [
-        dict(id=item.id, type='expense', label=item.category, amount=item.amount, date=item.date.isoformat(),
+        dict(id=item.id, type='refund' if item.refund_of else 'expense',
+             label=item.category, amount=(-item.amount if item.refund_of else item.amount),
+             refundOf=item.refund_of, cardId=item.card_id, date=item.date.isoformat(),
              paymentMethod=item.payment_method, notes=item.notes)
         for item in month_expenses.order_by(Transaction.date.desc(), Transaction.id.desc()).limit(8)
     ]
@@ -1418,8 +1814,8 @@ def overview():
     return jsonify(openingBalance=opening, income=received, totalIncome=opening + received, expenses=spent,
                    netBalance=opening + received - spent,
                    incomeSources=breakdown(month_income, Income.source, Income.amount),
-                   categories=breakdown(month_expenses, Transaction.category, Transaction.amount),
-                   paymentMethods=breakdown(month_expenses, Transaction.payment_method, Transaction.amount),
+                   categories=breakdown(month_expenses, Transaction.category, expense_amount()),
+                   paymentMethods=breakdown(month_expenses, Transaction.payment_method, expense_amount()),
                    recent=recent[:8])
 
 
@@ -1434,5 +1830,7 @@ def entry_detail(entry_id, is_income):
     return jsonify(
         id=item.id, accountId=item.account_id, date=item.date.isoformat(), amount=item.amount,
         paymentMethod=item.payment_method, notes=item.notes, otherSource=item.other_source,
-        **({'source': item.source} if is_income else {'category': item.category}),
+        **({'source': item.source}
+           if is_income else
+           {'category': item.category, 'refundOf': item.refund_of, 'cardId': item.card_id}),
     )

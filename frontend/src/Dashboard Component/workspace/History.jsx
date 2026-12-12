@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
-import { Alert, Button, CircularProgress, MenuItem, TextField } from '@mui/material';
-import { ArrowDownward, ArrowUpward, Search, SwapHoriz } from '@mui/icons-material';
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Button, MenuItem, TextField } from '@mui/material';
+import { ArrowDownward, ArrowUpward, Replay, Search, SwapHoriz, Undo } from '@mui/icons-material';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { money } from './ledger';
+import LoadingIndicator from '../components/common/LoadingIndicator';
+import EmptyState from '../components/common/EmptyState';
 
 const types = {
   income: { label: 'Income', Icon: ArrowDownward, route: 'income', sign: '+' },
   expense: { label: 'Expense', Icon: ArrowUpward, route: 'expenses', sign: '−' },
+  refund: { label: 'Refund', Icon: Replay, route: 'expenses', sign: '' },
   transfer: { label: 'Transfer', Icon: SwapHoriz, sign: '' },
 };
 
@@ -40,6 +43,41 @@ export default function History() {
     setParams(next);
   };
 
+  // Checkpoint 2.7: change-history feed with undo (compensating
+  // entries; the audit trail itself is never rewritten).
+  const [changes, setChanges] = useState(null);
+  const [changeError, setChangeError] = useState('');
+  const [undoBusy, setUndoBusy] = useState(0);
+  const loadChanges = useCallback(async () => {
+    try {
+      const feed = await apiService.get('/entry-changes?page=1');
+      setChanges(feed);
+      setChangeError('');
+    } catch (loadError) {
+      setChangeError(loadError.message);
+    }
+  }, []);
+  useEffect(() => { loadChanges(); }, [loadChanges]);
+  const undoChange = async changeId => {
+    setUndoBusy(changeId);
+    setChangeError('');
+    try {
+      await apiService.post(`/entry-changes/${changeId}/undo`, {});
+      await loadChanges();
+      setResult(null); // refetch the transaction list below
+    } catch (undoError) {
+      setChangeError(undoError.message);
+    } finally {
+      setUndoBusy(0);
+    }
+  };
+  const describeChange = change => {
+    const label = change.after?.category || change.after?.source
+      || change.before?.category || change.before?.source || change.kind;
+    const amount = change.after?.amount ?? change.before?.amount;
+    return `${change.action}${change.undoesChangeId ? ` (undoes #${change.undoesChangeId})` : ''}: ${label}${amount ? ` ${money.format(amount)}` : ''}`;
+  };
+
   return <>
     <header className="ledger-heading">
       <div><h1>Transaction history</h1><p>Find income, expenses and transfers in one place.</p></div>
@@ -59,9 +97,9 @@ export default function History() {
     </section>
     <section className="ledger-panel" aria-label="Transaction results">
       {error && <Alert severity="error">{error}</Alert>}
-      {!data && !error && <CircularProgress size={24} aria-label="Loading transaction history" />}
+      {!data && !error && <LoadingIndicator label="Loading transaction history" />}
       {data && <>
-        {!data.items.length && <p>No matching transactions.</p>}
+        {!data.items.length && <EmptyState message="No matching transactions." />}
         {data.items.map(row => {
           const { label, Icon, route, sign } = types[row.type];
           const content = <>
@@ -82,6 +120,22 @@ export default function History() {
           <span>Page {page}</span>
           <Button disabled={!data.hasMore} onClick={() => changePage(page + 1)}>Next</Button>
         </nav>}
+      </>}
+    </section>
+    <section className="ledger-panel" aria-label="Recent changes">
+      <h2>Recent changes</h2>
+      <p>Every create, edit and delete of income/expenses is recorded here. Undo applies a compensating change; history is never rewritten.</p>
+      {changeError && <Alert severity="error">{changeError}</Alert>}
+      {!changes && !changeError && <LoadingIndicator label="Loading changes…" />}
+      {changes && <>
+        {!changes.items.length && <EmptyState message="No changes recorded yet." />}
+        {changes.items.map(change => <div className="ledger-row" key={change.id}>
+          <span className={`ledger-row-icon ${change.kind}`}><Undo fontSize="small" /></span>
+          <span><strong>{describeChange(change)}</strong>
+            <small>{change.createdAt ? new Date(change.createdAt).toLocaleString('en-IN') : ''} · {change.kind} #{change.entryId}</small></span>
+          {change.action !== 'undo' && <Button size="small" disabled={undoBusy === change.id}
+            onClick={() => undoChange(change.id)}>{undoBusy === change.id ? 'Undoing…' : 'Undo'}</Button>}
+        </div>)}
       </>}
     </section>
   </>;

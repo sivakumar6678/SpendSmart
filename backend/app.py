@@ -7,19 +7,27 @@ from config import Config
 from extensions import db, migrate, bcrypt, jwt
 from routes import api_bp
 from accounts import accounts_bp
+from allocations import allocations_bp
+from analytics import analytics_bp
+from entry_changes import entry_changes_bp
 from history import history_bp
+from planning import planning_bp
 from schedules import schedules_bp
 from auth_limits import register_auth_limits
 from validation import register_validation
 # Import models so that they are registered with SQLAlchemy
-from models import User, Transaction, Income, PasswordResetToken, Budget, SavingGoal, Notification, Achievement
+from models import (AllocationTemplate, AllocationTemplateRule, CreditCard, CreditCardPayment,
+                    IncomeAllocation, IncomeAllocationLine, Loan, LoanRepayment, PlannedExpense,
+                    SavingsPocket, User, Transaction, Income, PasswordResetToken, Budget, SavingGoal,
+                    Notification, Achievement)
 
 class SpendSmartJSONProvider(DefaultJSONProvider):
     @staticmethod
     def default(value):
         if isinstance(value, Decimal):
-            # Keep existing JSON number responses for browser charts.
-            return float(value)
+            # Checkpoint 1C.1: money crosses the API as an exact decimal
+            # string with two fraction digits, never as a binary float.
+            return format(value, '.2f')
         return DefaultJSONProvider.default(value)
 
 
@@ -64,7 +72,11 @@ def create_app(overrides=None):
     # Register Blueprints
     app.register_blueprint(api_bp, url_prefix='/api')
     app.register_blueprint(accounts_bp, url_prefix='/api')
+    app.register_blueprint(allocations_bp, url_prefix='/api')
+    app.register_blueprint(analytics_bp, url_prefix='/api')
+    app.register_blueprint(entry_changes_bp, url_prefix='/api')
     app.register_blueprint(history_bp, url_prefix='/api')
+    app.register_blueprint(planning_bp, url_prefix='/api')
     app.register_blueprint(schedules_bp, url_prefix='/api')
     register_auth_limits(app)
     register_validation(app)

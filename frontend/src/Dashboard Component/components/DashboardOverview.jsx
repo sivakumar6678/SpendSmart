@@ -1,4 +1,5 @@
 import PropTypes from 'prop-types';
+import { formatMoney, moneyValue, differenceMoney, sumMoney } from '../workspace/money';
 import {
   Typography,
   Box,
@@ -32,11 +33,11 @@ const DashboardOverview = ({ incomeData, expenseData, userData, isLoading }) => 
 
   // Calculate summary statistics
   const calculateStats = () => {
-    const totalIncome = incomeData?.totalIncome || 0;
-    const totalExpenses = expenseData?.totalExpenses || 0;
-    const monthlyIncome = incomeData?.totalMonthlyIncome || 0;
-    const monthlyExpenses = expenseData?.totalMonthlyExpenses || 0;
-    const balance = userData?.accountBalance ?? totalIncome - totalExpenses;
+    const totalIncome = moneyValue(incomeData?.totalIncome ?? 0);
+    const totalExpenses = moneyValue(expenseData?.totalExpenses ?? 0);
+    const monthlyIncome = moneyValue(incomeData?.totalMonthlyIncome ?? 0);
+    const monthlyExpenses = moneyValue(expenseData?.totalMonthlyExpenses ?? 0);
+    const balance = userData?.accountBalance !== undefined && userData?.accountBalance !== null ? moneyValue(userData.accountBalance) : differenceMoney(totalIncome, totalExpenses);
     const savingsRate = monthlyIncome > 0 ? ((monthlyIncome - monthlyExpenses) / monthlyIncome) * 100 : 0;
 
     return {
@@ -53,7 +54,7 @@ const DashboardOverview = ({ incomeData, expenseData, userData, isLoading }) => 
   const aggregateData = (data, categoryKey, amountKey = 'amount') => {
     return (data || []).reduce((acc, item) => {
       const key = item[categoryKey];
-      if (key) acc[key] = (acc[key] || 0) + item[amountKey];
+      if (key) acc[key] = sumMoney(acc[key] || 0, item[amountKey]);
       return acc;
     }, {});
   };
@@ -163,7 +164,7 @@ const DashboardOverview = ({ incomeData, expenseData, userData, isLoading }) => 
                 />
               </TableCell>
               <TableCell align="right" sx={{ fontWeight: 'bold', color: type === 'income' ? 'success.main' : 'error.main' }}>
-                ₹{row.amount}
+                {formatMoney(row.amount)}
               </TableCell>
             </TableRow>
           ))}
@@ -188,7 +189,7 @@ const DashboardOverview = ({ incomeData, expenseData, userData, isLoading }) => 
       <Grid item xs={12} sm={6} md={3}>
         <StatCard
           title="Current Balance"
-          value={`₹${stats.balance.toLocaleString()}`}
+          value={formatMoney(stats.balance)}
           icon={AccountBalanceIcon}
           color="primary"
         />
@@ -196,7 +197,7 @@ const DashboardOverview = ({ incomeData, expenseData, userData, isLoading }) => 
       <Grid item xs={12} sm={6} md={3}>
         <StatCard
           title="Monthly Income"
-          value={`₹${stats.monthlyIncome.toLocaleString()}`}
+          value={formatMoney(stats.monthlyIncome)}
           icon={TrendingUpIcon}
           color="success"
         />
@@ -204,7 +205,7 @@ const DashboardOverview = ({ incomeData, expenseData, userData, isLoading }) => 
       <Grid item xs={12} sm={6} md={3}>
         <StatCard
           title="Monthly Expenses"
-          value={`₹${stats.monthlyExpenses.toLocaleString()}`}
+          value={formatMoney(stats.monthlyExpenses)}
           icon={TrendingDownIcon}
           color="error"
         />
@@ -259,9 +260,9 @@ const DashboardOverview = ({ incomeData, expenseData, userData, isLoading }) => 
 };
 
 DashboardOverview.propTypes = {
-  incomeData: PropTypes.shape({ totalIncome: PropTypes.number, totalMonthlyIncome: PropTypes.number, recentIncome: PropTypes.arrayOf(PropTypes.object) }),
-  expenseData: PropTypes.shape({ totalExpenses: PropTypes.number, totalMonthlyExpenses: PropTypes.number, recentExpenses: PropTypes.arrayOf(PropTypes.object) }),
-  userData: PropTypes.shape({ accountBalance: PropTypes.number }),
+  incomeData: PropTypes.shape({ totalIncome: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), totalMonthlyIncome: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), recentIncome: PropTypes.arrayOf(PropTypes.object) }),
+  expenseData: PropTypes.shape({ totalExpenses: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), totalMonthlyExpenses: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), recentExpenses: PropTypes.arrayOf(PropTypes.object) }),
+  userData: PropTypes.shape({ accountBalance: PropTypes.oneOfType([PropTypes.number, PropTypes.string]) }),
   isLoading: PropTypes.bool,
 };
 
