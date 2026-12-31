@@ -1442,9 +1442,23 @@ class SpendSmartTests(unittest.TestCase):
         self.assertEqual((custom['start'], custom['endExclusive'], custom['days']),
                          ('2026-01-05', '2026-01-07', 2))
         self.assertEqual(custom['totals']['expenses'], '400.00')
-        # AUDIT-R2: 'salary' preset removed until per-user cycle
-        # settings exist; requesting it is a client error now.
-        self.call('GET', 'analytics?preset=salary&date=2026-01-15', 400, headers=alice)
+        # AUDIT-R4: salary cycles use the user's persisted 1-28 day anchor.
+        bob_salary = self.call('GET', 'analytics?preset=salary&date=2026-01-15',
+                               400, headers=bob)
+        self.assertIn('salary day', bob_salary['error'].lower())
+        self.call('PUT', 'preferences', 200, headers=alice, json={'salaryDay': 15})
+        salary_before = self.call(
+            'GET', 'analytics?preset=salary&date=2026-01-01', 200, headers=alice)
+        self.assertEqual(
+            (salary_before['salaryDay'], salary_before['start'],
+             salary_before['endExclusive'], salary_before['days']),
+            (15, '2025-12-15', '2026-01-15', 31))
+        salary_current = self.call(
+            'GET', 'analytics?preset=salary&date=2026-01-20', 200, headers=alice)
+        self.assertEqual(
+            (salary_current['salaryDay'], salary_current['start'],
+             salary_current['endExclusive'], salary_current['days']),
+            (15, '2026-01-15', '2026-02-15', 31))
 
         # Invalid periods are rejected; bob sees none of alice's data.
         self.call('GET', 'analytics?preset=fortnightly', 400, headers=alice)
@@ -2739,8 +2753,12 @@ class SpendSmartTests(unittest.TestCase):
         # records only), CSV import preview/dedup/confirm, and
         # idempotent replay for offline-queued creates.
         import io as _io
-        alice = self.login(self.register('p6alice'))
+        alice_user = self.register('p6alice')
+        alice = self.login(alice_user)
         bob = self.login(self.register('p6bob'))
+        # A second login in the same browser/device should replace the
+        # older login entry in the session list rather than duplicate it.
+        alice = self.login(alice_user)
         account_id = self.call('POST', 'accounts', 201, headers=alice, json={
             'name': 'Bank', 'kind': 'bank', 'openingBalance': '1000.00',
         })['id']
@@ -2765,6 +2783,10 @@ class SpendSmartTests(unittest.TestCase):
         self.assertEqual(len(sessions), 1)
         self.assertTrue(sessions[0]['current'])
         current_jti = sessions[0]['jti']
+        self.call('POST', 'pin/reauth', 401, headers=alice, json={
+            'email': 'p6alice@example.test', 'password': 'wrong-password'})
+        self.call('POST', 'pin/reauth', 200, headers=alice, json={
+            'email': 'p6alice@example.test', 'password': 'test-password'})
         # Bob cannot revoke Alice's session.
         self.call('DELETE', f'sessions/{current_jti}', 404, headers=bob)
         # Cannot revoke own current session via this endpoint.

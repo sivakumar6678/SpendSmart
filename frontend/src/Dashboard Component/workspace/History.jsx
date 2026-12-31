@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, MenuItem, TextField } from '@mui/material';
-import { Adjust, ArrowDownward, ArrowUpward, Replay, Search, SwapHoriz, Undo } from '@mui/icons-material';
+import { Adjust, ArrowDownward, ArrowUpward, Replay, Search, SwapHoriz, Undo, VisibilityOff } from '@mui/icons-material';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { money } from './ledger';
@@ -43,7 +43,7 @@ export default function History() {
     }
     setParams(filters);
   };
-  const changePage = nextPage => {
+  const changeHistoryPage = nextPage => {
     const next = new URLSearchParams(params);
     if (nextPage === 1) next.delete('page');
     else next.set('page', nextPage);
@@ -55,15 +55,22 @@ export default function History() {
   const [changes, setChanges] = useState(null);
   const [changeError, setChangeError] = useState('');
   const [undoBusy, setUndoBusy] = useState(0);
+  const [changePage, setChangePage] = useState(1);
+  const [changeKind, setChangeKind] = useState('');
+  const [hiddenChanges, setHiddenChanges] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('spendsmart-hidden-change-ids') || '[]').map(Number)); }
+    catch { return new Set(); }
+  });
   const loadChanges = useCallback(async () => {
     try {
-      const feed = await apiService.get('/entry-changes?page=1');
+      const kind = changeKind ? `&kind=${encodeURIComponent(changeKind)}` : '';
+      const feed = await apiService.get(`/entry-changes?page=${changePage}${kind}`);
       setChanges(feed);
       setChangeError('');
     } catch (loadError) {
       setChangeError(loadError.message);
     }
-  }, []);
+  }, [changePage, changeKind]);
   useEffect(() => { loadChanges(); }, [loadChanges]);
   const undoChange = async changeId => {
     setUndoBusy(changeId);
@@ -83,6 +90,15 @@ export default function History() {
       || change.before?.category || change.before?.source || change.kind;
     const amount = change.after?.amount ?? change.before?.amount;
     return `${change.action}${change.undoesChangeId ? ` (undoes #${change.undoesChangeId})` : ''}: ${label}${amount ? ` ${money.format(amount)}` : ''}`;
+  };
+
+  const hideChange = changeId => {
+    setHiddenChanges(previous => {
+      const next = new Set(previous);
+      next.add(changeId);
+      try { localStorage.setItem('spendsmart-hidden-change-ids', JSON.stringify([...next])); } catch { /* best-effort */ }
+      return next;
+    });
   };
 
   return <>
@@ -134,26 +150,40 @@ export default function History() {
             : <div className="ledger-row" key={rowKey}>{content}</div>;
         })}
         {(page > 1 || data.hasMore) && <nav aria-label="History pages" className="ledger-history-pages">
-          <Button disabled={page === 1} onClick={() => changePage(page - 1)}>Previous</Button>
+          <Button disabled={page === 1} onClick={() => changeHistoryPage(page - 1)}>Previous</Button>
           <span>Page {page}</span>
-          <Button disabled={!data.hasMore} onClick={() => changePage(page + 1)}>Next</Button>
+          <Button disabled={!data.hasMore} onClick={() => changeHistoryPage(page + 1)}>Next</Button>
         </nav>}
       </>}
     </section>
     <section className="ledger-panel" aria-label="Recent changes">
       <h2>Recent changes</h2>
-      <p>Every create, edit and delete of income/expenses is recorded here. Undo applies a compensating change; history is never rewritten.</p>
+      <p>Every create, edit and delete is recorded here. Undo applies a compensating change; history is never rewritten. Hide only removes a row from this browser view.</p>
+      <div className="ledger-controls" style={{ marginBottom: 12 }}>
+        <TextField select size="small" label="Change type" value={changeKind} onChange={event => { setChangeKind(event.target.value); setChangePage(1); }}>
+          <MenuItem value="">All changes</MenuItem>
+          {['income', 'expense', 'adjustment', 'transfer', 'card_payment', 'loan_repayment', 'emi_payment'].map(kind => <MenuItem key={kind} value={kind}>{kind.replace('_', ' ')}</MenuItem>)}
+        </TextField>
+      </div>
       {changeError && <Alert severity="error">{changeError}</Alert>}
       {!changes && !changeError && <LoadingIndicator label="Loading changes…" />}
-      {changes && <>
+      {changes && <> 
         {!changes.items.length && <EmptyState message="No changes recorded yet." />}
-        {changes.items.map(change => <div className="ledger-row" key={change.id}>
+        {changes.items.filter(change => !hiddenChanges.has(change.id)).map(change => <div className="ledger-row" key={change.id}>
           <span className={`ledger-row-icon ${change.kind}`}><Undo fontSize="small" /></span>
           <span><strong>{describeChange(change)}</strong>
             <small>{change.createdAt ? new Date(change.createdAt).toLocaleString('en-IN') : ''} · {change.kind} #{change.entryId}</small></span>
-          {change.action !== 'undo' && <Button size="small" disabled={undoBusy === change.id}
-            onClick={() => undoChange(change.id)}>{undoBusy === change.id ? 'Undoing…' : 'Undo'}</Button>}
+          <div className="ledger-controls">
+            {change.action !== 'undo' && <Button size="small" disabled={undoBusy === change.id}
+              onClick={() => undoChange(change.id)}>{undoBusy === change.id ? 'Undoing…' : 'Undo'}</Button>}
+            <Button size="small" startIcon={<VisibilityOff />} onClick={() => hideChange(change.id)}>Hide</Button>
+          </div>
         </div>)}
+        {(changePage > 1 || changes.hasMore) && <nav aria-label="Change pages" className="ledger-history-pages">
+          <Button disabled={changePage === 1} onClick={() => setChangePage(page => page - 1)}>Previous</Button>
+          <span>Page {changePage}</span>
+          <Button disabled={!changes.hasMore} onClick={() => setChangePage(page => page + 1)}>Next</Button>
+        </nav>}
       </>}
     </section>
   </>;

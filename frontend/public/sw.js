@@ -9,8 +9,8 @@
  *   IndexedDB queue (offlineQueue.js) with idempotency keys.
  * - Auth/session endpoints are never cached.
  */
-const SHELL_CACHE = 'spendsmart-shell-v1';
-const DATA_CACHE = 'spendsmart-data-v1';
+const SHELL_CACHE = 'spendsmart-shell-v2';
+const DATA_CACHE = 'spendsmart-data-v2';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/vite.svg'];
 const READ_PATHS = [
   '/api/overview',
@@ -57,6 +57,16 @@ self.addEventListener('fetch', event => {
   }
 
   if (request.method !== 'GET') return; // writes pass through (queue handles offline)
+
+  // Vite development modules are unhashed and must never come from a stale
+  // cache. Production hashed assets continue through the shell cache.
+  if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
+    if (url.pathname.startsWith('/src/') || url.pathname.startsWith('/@vite/')
+        || url.pathname.startsWith('/node_modules/') || url.pathname === '/@react-refresh') {
+      event.respondWith(fetch(request));
+      return;
+    }
+  }
 
   if (READ_PATHS.some(p => url.pathname.startsWith(p))) {
     event.respondWith(

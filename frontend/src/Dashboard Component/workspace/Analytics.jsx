@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import PropTypes from 'prop-types';
 import {
   Alert, Button, FormControlLabel, MenuItem, Stack, Switch, Table, TableBody,
@@ -10,15 +11,21 @@ import EmptyState from '../components/common/EmptyState';
 import LoadingIndicator from '../components/common/LoadingIndicator';
 
 // Checkpoint 4.1: period-aware analytics aggregates (actuals only).
-// Presets: daily/weekly/monthly/quarterly/yearly/custom range.
-// AUDIT-R2: 'salary' removed until per-user cycle settings exist;
+// Presets: daily/weekly/monthly/quarterly/yearly/salary/custom range.
+// AUDIT-R4: salary uses the per-user salary day from Settings;
 // debt/net-worth figures are as of period end, with today's snapshot
 // shown separately. Savings figures stay hidden unless requested.
 const PRESETS = [
   ['daily', 'Daily'], ['weekly', 'Weekly (Mon–Sun)'], ['monthly', 'Monthly'],
-  ['quarterly', 'Quarterly'], ['yearly', 'Yearly'], ['custom', 'Custom range'],
+  ['quarterly', 'Quarterly'], ['yearly', 'Yearly'], ['salary', 'Salary cycle'], ['custom', 'Custom range'],
 ];
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+function inclusivePeriodEnd(endExclusive) {
+  const end = new Date(`${endExclusive}T12:00:00Z`);
+  end.setUTCDate(end.getUTCDate() - 1);
+  return end.toISOString().slice(0, 10);
+}
 
 const breakdownRowShape = {
   label: PropTypes.string,
@@ -34,7 +41,7 @@ function BreakdownTable({ title, rows, onPick }) {
     {!!list.length && <Table size="small">
       <TableHead><TableRow><TableCell>Label</TableCell><TableCell align="right">Amount</TableCell><TableCell align="right">Entries</TableCell></TableRow></TableHead>
       <TableBody>
-        {list.map(row => <TableRow key={row.label} onClick={onPick ? () => onPick(row.label) : undefined}
+        {list.map(row => <TableRow key={row.label} onClick={onPick ? () => onPick(row) : undefined}
             style={onPick ? { cursor: 'pointer' } : undefined}>
           <TableCell>{row.label}</TableCell>
           <TableCell align="right">{money.format(row.amount)}</TableCell>
@@ -52,6 +59,7 @@ BreakdownTable.propTypes = {
 };
 
 export default function Analytics() {
+  const navigate = useNavigate();
   const today = new Date();
   const [preset, setPreset] = useState('monthly');
   const [month, setMonth] = useState(today.getMonth() + 1);
@@ -81,7 +89,7 @@ export default function Analytics() {
 
   const periodQuery = useCallback(() => {
     const base = new URLSearchParams({ preset, month: String(month), year: String(year), includeSavings: includeSavings ? '1' : '0' });
-    if (preset === 'daily' || preset === 'weekly') base.set('date', anchor);
+    if (preset === 'daily' || preset === 'weekly' || preset === 'salary') base.set('date', anchor);
     if (preset === 'custom') { base.set('start', startDate); base.set('end', endDate); }
     if (compare) base.set('compare', 'previous');
     base.set('drilldown', '1');
@@ -111,7 +119,7 @@ export default function Analytics() {
       <TextField select size="small" label="Period" value={preset} onChange={e => setPreset(e.target.value)}>
         {PRESETS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
       </TextField>
-      {(preset === 'daily' || preset === 'weekly') && (
+      {(preset === 'daily' || preset === 'weekly' || preset === 'salary') && (
         <TextField size="small" type="date" label="Date" value={anchor}
           onChange={e => setAnchor(e.target.value)} InputLabelProps={{ shrink: true }} />
       )}
@@ -172,9 +180,9 @@ export default function Analytics() {
 
       <div className="ledger-columns">
         <BreakdownTable title="Expenses by category" rows={data.categories}
-          onPick={label => setDrillCategory(prev => prev === label ? null : label)} />
+          onPick={row => setDrillCategory(prev => prev === row.label ? null : row.label)} />
         <BreakdownTable title="Income by source" rows={data.incomeSources}
-          onPick={label => setDrillSource(prev => prev === label ? null : label)} />
+          onPick={row => setDrillSource(prev => prev === row.label ? null : row.label)} />
         <BreakdownTable title="Expenses by payment method" rows={data.paymentMethods} />
         <BreakdownTable title="Income by payment method" rows={data.incomeMethods} />
       </div>
@@ -184,13 +192,19 @@ export default function Analytics() {
         <BreakdownTable
           title={`Subcategories of ${drillCategory} (click a subcategory) — unclassified = no subcategory`}
           rows={data.drilldown.expenseSubcategories[drillCategory]}
-          onPick={() => undefined}
+          onPick={row => {
+            if (!row.subcategoryId) return;
+            navigate(`/dashboard/history?subcategory=${row.subcategoryId}&type=expense&start=${data.start}&end=${inclusivePeriodEnd(data.endExclusive)}`);
+          }}
         />)}
       {drillSource && data.drilldown?.incomeSubcategories?.[drillSource] && (
         <BreakdownTable
           title={`Subcategories of ${drillSource} (click a subcategory) — unclassified = no subcategory`}
           rows={data.drilldown.incomeSubcategories[drillSource]}
-          onPick={() => undefined}
+          onPick={row => {
+            if (!row.subcategoryId) return;
+            navigate(`/dashboard/history?subcategory=${row.subcategoryId}&type=income&start=${data.start}&end=${inclusivePeriodEnd(data.endExclusive)}`);
+          }}
         />)}
       {(drillCategory || drillSource) && <Typography variant="caption" color="text.secondary">
         Open the {drillCategory ? 'Expenses' : 'Income'} page and filter by {drillCategory || drillSource} to see individual transactions.

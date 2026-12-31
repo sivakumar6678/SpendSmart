@@ -19,8 +19,12 @@ echo ""
 # Get script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
-if ! command -v npm &> /dev/null && [ -s "$HOME/.nvm/nvm.sh" ]; then
+
+# VS Code can inject an incompatible npm prefix. Clear it before NVM activation.
+unset NPM_CONFIG_PREFIX
+if [ -s "$HOME/.nvm/nvm.sh" ]; then
     source "$HOME/.nvm/nvm.sh"
+    nvm use 24.22.2 >/dev/null 2>&1 || nvm use >/dev/null 2>&1 || true
 fi
 
 # Check prerequisites
@@ -48,6 +52,15 @@ if [ ! -x "$SCRIPT_DIR/frontend/node_modules/.bin/vite" ]; then
     exit 1
 fi
 
+# Clean stale processes owned by this project before starting again.
+for process in \
+    "$SCRIPT_DIR/frontend/node_modules/.bin/vite" \
+    "$SCRIPT_DIR/backend/.venv/bin/python -m flask --app app run"; do
+    pkill -TERM -f "$process" 2>/dev/null || true
+done
+
+sleep 0.3
+
 # Stop the remaining server when either process exits.
 cleanup() {
     if [ -n "${BACKEND_PID:-}" ]; then
@@ -64,7 +77,7 @@ trap 'exit 143' TERM
 
 cd "$SCRIPT_DIR/backend"
 echo "Starting backend at http://127.0.0.1:5000"
-.venv/bin/python -m flask --app app run --host 127.0.0.1 &
+FLASK_DEBUG=0 .venv/bin/python -m flask --app app run --host 127.0.0.1 --no-reload &
 BACKEND_PID=$!
 
 cd "$SCRIPT_DIR/frontend"

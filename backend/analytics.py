@@ -29,16 +29,15 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from accounts import INTEREST_LABEL, LOAN_METHOD, _account_balances, _card_totals, _loan_totals
 from extensions import db
 from models import (Account, CreditCard, CreditCardPayment, Income, Loan, LoanRepayment,
-                    SavingsPocket, SavingGoal, Schedule, ScheduleOccurrence, Transaction)
+                    SavingsPocket, SavingGoal, Schedule, ScheduleOccurrence, Transaction,
+                    UserPreference)
 from money import ZERO_MONEY
 from routes import (ESSENTIAL_CATEGORIES, _scalar_sum, expense_amount,
                     loan_interest_in_window)
 
 analytics_bp = Blueprint('analytics', __name__)
-# AUDIT-R2 (user decision 2026-12-12): 'salary' removed until per-user
-# cycle settings exist — a hardcoded day-1 month is indistinguishable
-# from 'monthly' and misleads. preset=salary now returns 400.
-PRESETS = ('daily', 'weekly', 'monthly', 'quarterly', 'yearly', 'custom')
+# AUDIT-R4: salary periods use the authenticated user's persisted anchor.
+PRESETS = ('daily', 'weekly', 'monthly', 'quarterly', 'yearly', 'salary', 'custom')
 
 
 def _month_window(year, month):
@@ -47,7 +46,22 @@ def _month_window(year, month):
     return start, end
 
 
-def _resolve_period():
+def _salary_window(anchor_date, salary_day):
+    """Return the [start, end) cycle containing anchor_date."""
+    if anchor_date.day >= salary_day:
+        start = date(anchor_date.year, anchor_date.month, salary_day)
+    elif anchor_date.month == 1:
+        start = date(anchor_date.year - 1, 12, salary_day)
+    else:
+        start = date(anchor_date.year, anchor_date.month - 1, salary_day)
+    if start.month == 12:
+        end = date(start.year + 1, 1, salary_day)
+    else:
+        end = date(start.year, start.month + 1, salary_day)
+    return start, end
+
+
+def _resolve_period(user_id):
     """Return (preset, start_inclusive, end_exclusive, meta) or (None, error)."""
     today = datetime.now().date()
     preset = request.args.get('preset', 'monthly')
@@ -79,6 +93,13 @@ def _resolve_period():
         return preset, start, end, {}
     if preset == 'yearly':
         return preset, date(year, 1, 1), date(year + 1, 1, 1), {}
+    if preset == 'salary':
+        preference = UserPreference.query.filter_by(user_id=user_id).first()
+        salary_day = preference.salary_day if preference else None
+        if type(salary_day) is not int or not 1 <= salary_day <= 28:
+            raise ValueError('Set a salary day in Settings before using salary-cycle analytics')
+        start, end = _salary_window(anchor_date, salary_day)
+        return preset, start, end, {'salaryDay': salary_day}
     # custom
     try:
         start = date.fromisoformat(request.args.get('start', ''))
@@ -226,7 +247,7 @@ def get_analytics():
     user_id = get_jwt_identity()
     include_savings = request.args.get('includeSavings', '0') == '1'
     try:
-        preset, start, end, _meta = _resolve_period()
+        preset, start, end, meta = _resolve_period(user_id)
     except (ValueError, OverflowError) as error:
         return jsonify(error=str(error)), 400
 
@@ -470,6 +491,7 @@ def get_analytics():
 
     return jsonify(
         preset=preset, start=start.isoformat(), endExclusive=end.isoformat(),
+        salaryDay=meta.get('salaryDay') if preset == 'salary' else None,
         days=days, complete=complete,
         drilldown=drilldown,
         comparison=comparison,

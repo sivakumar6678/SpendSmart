@@ -12,13 +12,17 @@ export default function EntryDetails({ type, onChange }) {
   const id = params.get('entry');
   const [result, setResult] = useState(null);
   const editing = params.get('edit') === '1';
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState(() => params.get('confirmDelete') === '1');
   const [deleting, setDeleting] = useState(false);
   const [refunding, setRefunding] = useState(false);
   const [refundBusy, setRefundBusy] = useState(false);
   const [history, setHistory] = useState(null);
   const resource = type === 'income' ? 'incomes' : 'transactions';
   const endpoint = `/${resource}/${id}`;
+
+  useEffect(() => {
+    setConfirming(params.get('confirmDelete') === '1');
+  }, [params]);
 
   useEffect(() => {
     if (!id) return;
@@ -39,6 +43,7 @@ export default function EntryDetails({ type, onChange }) {
     const next = new URLSearchParams(params);
     next.delete('entry');
     next.delete('edit');
+    next.delete('confirmDelete');
     setParams(next, { replace: true });
   };
   const remove = async () => {

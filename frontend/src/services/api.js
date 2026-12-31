@@ -105,7 +105,10 @@ class ApiService {
 
   // Income endpoints
   income = {
-    getAll: () => this.get('/get-user-income'),
+    getAll: (params = {}) => {
+      const query = new URLSearchParams(params).toString();
+      return this.get(`/get-user-income${query ? `?${query}` : ''}`);
+    },
     add: (data) => this.post('/add-income', data),
     update: (id, data) => this.put(`/incomes/${id}`, data),
     delete: (id) => this.delete(`/incomes/${id}`),
@@ -120,7 +123,10 @@ class ApiService {
 
   // Expense/Transaction endpoints
   expense = {
-    getAll: () => this.get('/get-user-expenses'),
+    getAll: (params = {}) => {
+      const query = new URLSearchParams(params).toString();
+      return this.get(`/get-user-expenses${query ? `?${query}` : ''}`);
+    },
     add: (data) => this.post('/add-expense', data),
     update: (id, data) => this.put(`/transactions/${id}`, data),
     delete: (id) => this.delete(`/transactions/${id}`),

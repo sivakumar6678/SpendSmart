@@ -152,17 +152,25 @@ def list_sessions():
     current_jti = get_jwt().get('jti')
     now = datetime.now(timezone.utc)
     rows = (LoginSession.query.filter_by(user_id=user_id)
-            .order_by(LoginSession.created_at.desc()).limit(50).all())
+            .order_by(LoginSession.created_at.desc()).limit(100).all())
     sessions = []
+    seen_devices = set()
     for row in rows:
         expires = row.expires_at
         expired = expires is not None and int(expires) < int(now.timestamp())
+        if row.revoked_at is not None or expired:
+            continue
+
+        device_key = (row.ip_address or '', row.user_agent or '')
+        if device_key in seen_devices:
+            continue
+        seen_devices.add(device_key)
+
         sessions.append(dict(
             jti=row.jti, current=row.jti == current_jti,
             userAgent=row.user_agent, ipAddress=row.ip_address,
             createdAt=row.created_at.isoformat() if row.created_at else None,
-            expiresAt=expires, revoked=row.revoked_at is not None,
-            expired=expired))
+            expiresAt=expires, revoked=False, expired=False))
     return jsonify(sessions=sessions)
 
 

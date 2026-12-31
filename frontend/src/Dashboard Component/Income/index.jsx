@@ -35,6 +35,8 @@ import {
     Add as AddIcon,
     Clear as ClearIcon,
     AttachMoney as MoneyIcon,
+    Edit as EditIcon,
+    Delete as DeleteIcon,
 } from '@mui/icons-material';
 
 const IncomeForm = ({ onSuccess }) => {
@@ -71,6 +73,10 @@ const IncomeForm = ({ onSuccess }) => {
     const [recentIncome, setRecentIncome] = useState([]);
     const [totalMonthlyIncome, setTotalMonthlyIncome] = useState(0);
     const [totalAllTimeIncome, setTotalAllTimeIncome] = useState(0);
+    const [incomePage, setIncomePage] = useState(1);
+    const incomePageSize = 10;
+    const [incomePagination, setIncomePagination] = useState({ total: 0, hasMore: false });
+    const [incomeFiltered, setIncomeFiltered] = useState(false);
     const [filters, setFilters] = useState({
         month: '',
         category: '',
@@ -131,11 +137,15 @@ const IncomeForm = ({ onSuccess }) => {
         }
     };
 
-    const fetchUserIncome = async () => {
+    const fetchUserIncome = async (page = incomePage) => {
         try {
-            const data = await apiService.income.getAll();
+            const data = await apiService.income.getAll({ limit: incomePageSize, offset: (page - 1) * incomePageSize });
             setOriginalIncome(data.recentIncome);
             setRecentIncome(data.recentIncome);
+            setIncomePagination({
+                total: data.pagination?.total ?? data.recentIncome.length,
+                hasMore: data.pagination?.hasMore ?? false,
+            });
             setTotalMonthlyIncome(data.totalMonthlyIncome ?? 0);
             setTotalAllTimeIncome(data.totalIncome ?? 0);
         } catch (error) {
@@ -144,12 +154,14 @@ const IncomeForm = ({ onSuccess }) => {
     };
 
     useEffect(() => {
-        fetchUserIncome();
-    }, []);
+        if (!incomeFiltered) fetchUserIncome(incomePage);
+    }, [incomePage, incomeFiltered]);
 
     const handleResetFilters = () => {
         setFilters({ month: '', category: '', paymentMethod: '' });
-        setRecentIncome(originalIncome);
+        setIncomeFiltered(false);
+        setIncomePage(1);
+        fetchUserIncome(1);
     };
 
     const handleFilterChange = (e, type) => {
@@ -167,7 +179,9 @@ const IncomeForm = ({ onSuccess }) => {
         if (newFilters.paymentMethod) {
             filtered = filtered.filter(item => item.paymentMethod === newFilters.paymentMethod);
         }
+        setIncomeFiltered(true);
         setRecentIncome(filtered);
+        setIncomePage(1);
     };
 
     return (
@@ -272,7 +286,7 @@ const IncomeForm = ({ onSuccess }) => {
                                 <Button variant="outlined" startIcon={<ClearIcon />} onClick={handleResetFilters}>Clear Filters</Button>
                             </Box>
 
-                            <AdvancedFilters type="income" onFilterResults={setRecentIncome} onClear={() => setRecentIncome(originalIncome)} />
+                            <AdvancedFilters type="income" onFilterResults={results => { setIncomeFiltered(true); setRecentIncome(results); setIncomePage(1); }} onClear={() => { setIncomeFiltered(false); setIncomePage(1); fetchUserIncome(1); }} />
                             <EntryDetails type="income" onChange={async () => { await fetchUserIncome(); await onSuccess?.(); }} />
                             <TableContainer>
                                 <Table>
@@ -287,7 +301,7 @@ const IncomeForm = ({ onSuccess }) => {
                                         </TableRow>
                                     </TableHead>
                                     <TableBody>
-                                        {recentIncome.map((row) => (
+                                        {recentIncome.slice(incomeFiltered ? (incomePage - 1) * incomePageSize : 0, incomeFiltered ? incomePage * incomePageSize : recentIncome.length).map((row) => (
                                             <TableRow key={row.id} hover onClick={() => viewEntry(row.id)} sx={{ cursor: 'pointer' }}>
                                                 <TableCell>{new Date(`${row.date}T00:00:00`).toLocaleDateString()}</TableCell>
                                                 <TableCell><Chip label={row.source} color="success" variant="outlined" size="small" /></TableCell>
@@ -297,7 +311,9 @@ const IncomeForm = ({ onSuccess }) => {
                                                     {formatMoney(row.amount)}
                                                 </TableCell>
                                                 <TableCell>
-                                                    <Button onClick={event => { event.stopPropagation(); viewEntry(row.id); }}>Details</Button>
+                                                    <Button size="small" onClick={event => { event.stopPropagation(); viewEntry(row.id); }}>Details</Button>
+                                                    <Button size="small" startIcon={<EditIcon />} onClick={event => { event.stopPropagation(); const next = new URLSearchParams(params); next.set('entry', row.id); next.set('edit', '1'); setParams(next); }}>Edit</Button>
+                                                    <Button size="small" color="error" startIcon={<DeleteIcon />} onClick={event => { event.stopPropagation(); const next = new URLSearchParams(params); next.set('entry', row.id); next.set('confirmDelete', '1'); setParams(next); }}>Delete</Button>
                                                 </TableCell>
                                             </TableRow>
                                         ))}
@@ -309,6 +325,13 @@ const IncomeForm = ({ onSuccess }) => {
                                     </TableBody>
                                 </Table>
                             </TableContainer>
+                            {(incomeFiltered ? recentIncome.length > incomePageSize : incomePage > 1 || incomePagination.hasMore) && (
+                                <Box className="ledger-history-pages">
+                                    <Button disabled={incomePage === 1} onClick={() => setIncomePage(page => page - 1)}>Previous</Button>
+                                    <Typography component="span">Page {incomePage}{incomeFiltered ? '' : ` of ${Math.max(1, Math.ceil(incomePagination.total / incomePageSize))}`}</Typography>
+                                    <Button disabled={incomeFiltered ? incomePage * incomePageSize >= recentIncome.length : !incomePagination.hasMore} onClick={() => setIncomePage(page => page + 1)}>Next</Button>
+                                </Box>
+                            )}
                         </CardContent>
                     </Card>
                 </Grid>

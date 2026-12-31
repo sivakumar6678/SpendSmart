@@ -47,6 +47,23 @@ def session_status():
     return jsonify(authenticated=True), 200
 
 
+@api_bp.post('/pin/reauth')
+@jwt_required()
+def reauthenticate_for_pin_reset():
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify(error='Email and password are required'), 400
+    email = data.get('email')
+    password = data.get('password')
+    if not isinstance(email, str) or not isinstance(password, str):
+        return jsonify(error='Email and password are required'), 400
+
+    user = db.session.get(User, get_jwt_identity())
+    if user is None or email.strip().lower() != user.email.lower() or not user.check_password(password):
+        return jsonify(error='Email or password is incorrect'), 401
+    return jsonify(authenticated=True), 200
+
+
 def password_version(user):
     return sha256(user.password_hash.encode()).hexdigest()
 
@@ -581,8 +598,11 @@ def get_user_income():
         # Get income entries (AUDIT-R3: bounded by default via
         # apply_pagination; ?limit=&offset= override).
         try:
-            income_query = Income.query.filter(Income.user_id == user_id).order_by(Income.date.desc())
-            recent_income = apply_pagination(income_query).all()
+            income_query = Income.query.filter(Income.user_id == user_id)
+            total_entries = income_query.count()
+            recent_income = apply_pagination(income_query.order_by(Income.date.desc(), Income.id.desc())).all()
+            limit = int(request.args.get('limit', 200))
+            offset = int(request.args.get('offset', 0))
         except ValueError as error:
             return jsonify(error=str(error)), 400
 
@@ -605,7 +625,9 @@ def get_user_income():
         return jsonify({
             'totalMonthlyIncome': total_income,
             'totalIncome': all_time_income,
-            'recentIncome': recent_income_data
+            'recentIncome': recent_income_data,
+            'pagination': {'total': total_entries, 'limit': limit, 'offset': offset,
+                           'hasMore': offset + len(recent_income) < total_entries}
         }), 200
     except Exception:
         current_app.logger.exception('Database read failed')
@@ -712,9 +734,11 @@ def get_user_expenses():
 
         # Get expense entries (AUDIT-R3: bounded by default).
         try:
-            expense_query = Transaction.query.filter(
-                Transaction.user_id == user_id).order_by(Transaction.date.desc())
-            recent_expenses = apply_pagination(expense_query).all()
+            expense_query = Transaction.query.filter(Transaction.user_id == user_id)
+            total_entries = expense_query.count()
+            recent_expenses = apply_pagination(expense_query.order_by(Transaction.date.desc(), Transaction.id.desc())).all()
+            limit = int(request.args.get('limit', 200))
+            offset = int(request.args.get('offset', 0))
         except ValueError as error:
             return jsonify(error=str(error)), 400
 
@@ -738,7 +762,9 @@ def get_user_expenses():
         return jsonify({
             'totalMonthlyExpenses': total_expenses,
             'totalExpenses': all_time_expenses,
-            'recentExpenses': recent_expense_data
+            'recentExpenses': recent_expense_data,
+            'pagination': {'total': total_entries, 'limit': limit, 'offset': offset,
+                           'hasMore': offset + len(recent_expenses) < total_entries}
         }), 200
     except Exception:
         current_app.logger.exception('Database read failed')

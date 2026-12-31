@@ -4,6 +4,8 @@
 // this browser's localStorage; clearing site data or logging out
 // removes it. Anyone with devtools + storage access can bypass it —
 // it protects against casual shoulder-surfing, nothing more.
+// Logging out and logging back in preserves this browser PIN. The explicit
+// Settings "Remove PIN" action and PIN reset are the only PIN-removal paths.
 
 const KEY = 'spendsmart-pin-verifier';
 

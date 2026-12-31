@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { apiService } from '../../services/api';
-import { clearPin } from '../../pinLock';
 import PropTypes from 'prop-types';
 import { Typography, Box, Button, Alert } from '@mui/material';
 
@@ -12,8 +11,8 @@ const LogoutSection = ({ onCancel }) => {
     setError('');
     try {
       await apiService.auth.logout();
-      // Phase 6: logging out clears the browser PIN lock state.
-      clearPin();
+      // PIN is browser-local and should survive account login/logout.
+      // Only remove the temporary unlock state for this tab.
       try { sessionStorage.removeItem('spendsmart-pin-unlocked'); } catch { /* best-effort */ }
       window.location.href = '/';
     } catch (error) { setError(error.message); }
