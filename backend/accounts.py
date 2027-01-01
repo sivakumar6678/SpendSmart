@@ -95,15 +95,7 @@ def _account_balances(user_id, today):
     return balances
 
 
-@accounts_bp.get('/accounts')
-@jwt_required()
-def list_accounts():
-    user_id = get_jwt_identity()
-    today = date.today()
-    income = sums(Income, Income.account_id, user_id, today)
-    expense = sums(Transaction, Transaction.account_id, user_id, today)
-    incoming = sums(AccountTransfer, AccountTransfer.to_account_id, user_id, today)
-    outgoing = sums(AccountTransfer, AccountTransfer.from_account_id, user_id, today)
+def account_snapshot(user_id, today):
     # Checkpoint 2.4: per-account reserved totals (pockets never move
     # money; they only tell how much of a balance is already earmarked).
     reserved_by_account = dict(db.session.query(
@@ -120,23 +112,59 @@ def list_accounts():
             'openingBalance': item.opening_balance, 'balance': balance,
             'reservedBalance': reserved, 'availableAccountBalance': balance - reserved,
         })
-    transfers = [{
-        'id': item.id, 'fromAccountId': item.from_account_id, 'toAccountId': item.to_account_id,
-        'amount': item.amount, 'date': item.date.isoformat(),
-    } for item in AccountTransfer.query.filter_by(user_id=user_id)
-        .order_by(AccountTransfer.date.desc(), AccountTransfer.id.desc()).limit(30)]
+    return accounts
+
+
+def available_funds(accounts):
+    # Negative spending accounts reduce the total, including in simulations.
+    return sum((item['availableAccountBalance'] for item in accounts
+                if item['kind'] != 'savings'), ZERO_MONEY)
+
+
+def _transfer_rows(user_id):
+    return AccountTransfer.query.filter_by(user_id=user_id).order_by(
+        AccountTransfer.date.desc(), AccountTransfer.id.desc())
+
+
+def _transfer_view(item):
+    return dict(id=item.id, fromAccountId=item.from_account_id, toAccountId=item.to_account_id,
+                amount=item.amount, date=item.date.isoformat())
+
+
+@accounts_bp.get('/account-transfers')
+@jwt_required()
+def list_transfers():
+    from routes import apply_pagination
+    try:
+        rows = apply_pagination(_transfer_rows(get_jwt_identity())).all()
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(transfers=[_transfer_view(item) for item in rows])
+
+
+@accounts_bp.get('/accounts')
+@jwt_required()
+def list_accounts():
+    user_id = get_jwt_identity()
+    today = date.today()
+    income = sums(Income, Income.account_id, user_id, today)
+    from routes import expense_amount
+    unassigned_expense = db.session.query(db.func.sum(expense_amount())).filter(
+        Transaction.user_id == user_id, Transaction.account_id.is_(None),
+        Transaction.card_id.is_(None), Transaction.date <= today).scalar() or ZERO_MONEY
+    accounts = account_snapshot(user_id, today)
+    transfers = _transfer_rows(user_id).limit(30).all()
     pockets = [_pocket_view(p) for p in SavingsPocket.query.filter_by(user_id=user_id)
                .order_by(SavingsPocket.account_id, SavingsPocket.name).all()]
-    total_reserved = sum((reserved_by_account.values()), ZERO_MONEY)
+    total_reserved = sum((item['reservedBalance'] for item in accounts), ZERO_MONEY)
     return jsonify(
-        accounts=accounts, transfers=transfers, pockets=pockets,
+        accounts=accounts, transfers=[_transfer_view(item) for item in transfers], pockets=pockets,
         # Available spendable funds exclude savings accounts AND pocket
         # reservations; fullBalance is unchanged (money never double-counted).
-        availableBalance=sum((item['availableAccountBalance'] for item in accounts
-                              if item['kind'] != 'savings'), ZERO_MONEY),
+        availableBalance=available_funds(accounts),
         reservedBalance=total_reserved,
         fullBalance=sum((item['balance'] for item in accounts), ZERO_MONEY),
-        unassignedBalance=income.get(None, ZERO_MONEY) - expense.get(None, ZERO_MONEY),
+        unassignedBalance=income.get(None, ZERO_MONEY) - unassigned_expense,
     )
 
 
@@ -173,6 +201,27 @@ def create_account(account_id):
         db.session.rollback()
         return jsonify(error=str(error)), 409
     return jsonify(id=item.id), 200 if account_id is not None else 201
+
+
+@accounts_bp.delete('/accounts/<int:account_id>')
+@jwt_required()
+def delete_account(account_id):
+    user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
+    account = Account.query.filter_by(id=account_id, user_id=user_id).first_or_404()
+    # Preserve every linked financial record, including nullable references.
+    for table in db.metadata.sorted_tables:
+        for column in table.columns:
+            if any(key.target_fullname == 'accounts.id' for key in column.foreign_keys):
+                if db.session.execute(db.select(column).where(column == account_id).limit(1)).first():
+                    db.session.rollback()
+                    return jsonify(error='This account has linked records. Remove or move those records before deleting it.'), 409
+    if account.opening_balance != ZERO_MONEY:
+        db.session.rollback()
+        return jsonify(error='Set the opening balance to zero before deleting this account.'), 409
+    db.session.delete(account)
+    db.session.commit()
+    return jsonify(message='Account deleted')
 
 
 @accounts_bp.post('/account-transfers', defaults={'transfer_id': None})

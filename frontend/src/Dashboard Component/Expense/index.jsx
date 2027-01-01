@@ -1,4 +1,4 @@
-import PropTypes from 'prop-types';
+import { useAppContext } from '../context/dashboardContext';
 import EntryDetails from '../workspace/EntryDetails';
 import AccountSelect from '../workspace/AccountSelect';
 import { useSearchParams } from 'react-router-dom';
@@ -8,8 +8,8 @@ import { formatMoney } from '../workspace/money';
 import { expenseCategories, withCustomOptions } from '../utils/categoryOptions';
 import TagInput from '../workspace/TagInput';
 import { useTaxonomy } from '../workspace/useTaxonomy';
-import { isOnline, newIdempotencyKey, queueCreate } from '../../offlineQueue';
-import { useState, useEffect } from "react";
+import { createWithOfflineFallback, newIdempotencyKey } from '../../offlineQueue';
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
     TextField,
     Button,
@@ -39,7 +39,8 @@ import {
     Delete as DeleteIcon
 } from '@mui/icons-material';
 
-const ExpenseForm = ({ onSuccess }) => {
+const ExpenseForm = () => {
+  const { revision } = useAppContext();
     const [params, setParams] = useSearchParams();
     const showForm = params.get('new') === '1';
     const setShowForm = (visible) => {
@@ -54,7 +55,7 @@ const ExpenseForm = ({ onSuccess }) => {
         setParams(next);
     };
 
-    const { subcategoriesOf, tags: knownTags } = useTaxonomy('expense');
+    const { topLevel, subcategoriesOf, tags: knownTags } = useTaxonomy('expense');
     const [expense, setExpense] = useState({
         category: "",
         amount: "",
@@ -68,19 +69,16 @@ const ExpenseForm = ({ onSuccess }) => {
     const [loading, setLoading] = useState(false);
     const [message, setMessage] = useState("");
     const [severity, setSeverity] = useState("success");
-    const [originalExpenses, setOriginalExpenses] = useState([]);
     const [recentExpenses, setRecentExpenses] = useState([]);
     const [totalMonthlyExpense, setTotalMonthlyExpense] = useState(0);
     const [totalAllTimeExpense, setTotalAllTimeExpense] = useState(0);
     const [expensePage, setExpensePage] = useState(1);
-    const expensePageSize = 10;
+    const [expensePageSize, setExpensePageSize] = useState(10);
     const [expensePagination, setExpensePagination] = useState({ total: 0, hasMore: false });
-    const [expenseFiltered, setExpenseFiltered] = useState(false);
-    const [filters, setFilters] = useState({
-        month: "",
-        category: "",
-        paymentMethod: "",
-    });
+    const [month, setMonth] = useState('');
+    const [filters, setFilters] = useState({});
+    const [resetKey, setResetKey] = useState(0);
+    const requestId = useRef(0);
 
     const handleChange = (e) => {
         const { name, value } = e.target;
@@ -92,9 +90,8 @@ const ExpenseForm = ({ onSuccess }) => {
         setLoading(true);
         try {
             const payload = { ...expense, idempotencyKey: newIdempotencyKey() };
-            if (!isOnline()) {
+            if (await createWithOfflineFallback('expense', payload, data => apiService.expense.add(data))) {
                 // Phase 6: queue offline; SyncStatus replays with the key.
-                await queueCreate('expense', payload);
                 window.dispatchEvent(new Event('spendsmart:queued'));
                 setMessage("Saved offline — it will sync when you reconnect.");
                 setSeverity("success");
@@ -102,13 +99,11 @@ const ExpenseForm = ({ onSuccess }) => {
                 setShowForm(false);
                 return;
             }
-            await apiService.expense.add(payload);
             setMessage("Expense added successfully!");
             setSeverity("success");
             setExpense({ category: "", amount: "", date: "", paymentMethod: "Cash", notes: "", subcategoryId: "", tags: [] });
             setShowForm(false);
-            fetchUserExpenses();
-            if (onSuccess) onSuccess();
+            setExpensePage(1);
         } catch (error) {
             setMessage(error.message || "Failed to add expense.");
             setSeverity("error");
@@ -117,51 +112,38 @@ const ExpenseForm = ({ onSuccess }) => {
         }
     };
 
-    const fetchUserExpenses = async (page = expensePage) => {
+    const fetchUserExpenses = useCallback(async (page = expensePage) => {
         try {
-            const data = await apiService.expense.getAll({ limit: expensePageSize, offset: (page - 1) * expensePageSize });
-            setOriginalExpenses(data.recentExpenses);
+            const id = ++requestId.current;
+            const data = await apiService.expense.getAll({ ...filters, month, limit: expensePageSize, offset: (page - 1) * expensePageSize });
+            if (id !== requestId.current) return;
+            if (page > 1 && !data.recentExpenses.length) {
+                setExpensePage(Math.max(1, Math.ceil(data.pagination.total / expensePageSize)));
+                return;
+            }
             setRecentExpenses(data.recentExpenses);
             setExpensePagination({
                 total: data.pagination?.total ?? data.recentExpenses.length,
                 hasMore: data.pagination?.hasMore ?? false,
+                amount: data.matchedAmount,
             });
             setTotalMonthlyExpense(data.totalMonthlyExpenses ?? 0);
             setTotalAllTimeExpense(data.totalExpenses ?? 0);
         } catch (error) {
-            console.error(error);
+            setMessage(error.message || 'Could not load entries.');
+            setSeverity('error');
         }
-    };
+    }, [expensePage, month, filters, expensePageSize]);
 
     useEffect(() => {
-        if (!expenseFiltered) fetchUserExpenses(expensePage);
-    }, [expensePage, expenseFiltered]);
-
-    const handleFilterChange = (e, type) => {
-        const value = e.target.value;
-        const newFilters = { ...filters, [type]: value };
-        setFilters(newFilters);
-
-        let filtered = [...originalExpenses];
-        if (newFilters.month) {
-            filtered = filtered.filter(item => new Date(item.date).getMonth() + 1 === parseInt(newFilters.month));
-        }
-        if (newFilters.category) {
-            filtered = filtered.filter(item => item.category === newFilters.category);
-        }
-        if (newFilters.paymentMethod) {
-            filtered = filtered.filter(item => item.paymentMethod === newFilters.paymentMethod);
-        }
-        setExpenseFiltered(true);
-        setRecentExpenses(filtered);
-        setExpensePage(1);
-    };
+        fetchUserExpenses();
+    }, [fetchUserExpenses, revision]);
 
     const clearFilters = () => {
-        setFilters({ month: "", category: "", paymentMethod: "" });
-        setExpenseFiltered(false);
+        setMonth('');
+        setFilters({});
         setExpensePage(1);
-        fetchUserExpenses(1);
+        setResetKey(key => key + 1);
     };
 
     return (
@@ -258,7 +240,7 @@ const ExpenseForm = ({ onSuccess }) => {
                             </Collapse>
 
                             <Box sx={{ display: 'flex', gap: 2, mb: 3, flexWrap: 'wrap' }}>
-                                <TextField select size="small" label="Month" value={filters.month} onChange={(e) => handleFilterChange(e, 'month')} sx={{ minWidth: 150 }}>
+                                <TextField select size="small" label="Month" value={month} onChange={e => { setMonth(e.target.value); setExpensePage(1); }} sx={{ minWidth: 150 }}>
                                     <MenuItem value="">All Months</MenuItem>
                                     {Array.from({ length: 12 }, (_, i) => (
                                         <MenuItem key={i + 1} value={i + 1}>{new Date(0, i).toLocaleString('en-US', { month: 'long' })}</MenuItem>
@@ -267,8 +249,17 @@ const ExpenseForm = ({ onSuccess }) => {
                                 <Button variant="outlined" startIcon={<ClearIcon />} onClick={clearFilters}>Clear Filters</Button>
                             </Box>
 
-                            <AdvancedFilters type="expense" onFilterResults={results => { setExpenseFiltered(true); setRecentExpenses(results); setExpensePage(1); }} onClear={() => { setExpenseFiltered(false); setExpensePage(1); fetchUserExpenses(1); }} />
-                            <EntryDetails type="expense" onChange={async () => { await fetchUserExpenses(); await onSuccess?.(); }} />
+                            <AdvancedFilters key={resetKey} type="expense" onApply={values => { setFilters(values); setExpensePage(1); }} onClear={clearFilters} topLevel={topLevel} subcategoriesOf={subcategoriesOf} />
+                            <div className="ledger-controls" style={{ marginBlock: 12 }}>
+                                <Typography role="status" variant="body2">
+                                    {expensePagination.total} matching entries · Net across all pages {formatMoney(expensePagination.amount)}
+                                </Typography>
+                                <TextField select size="small" label="Per page" value={expensePageSize} sx={{ minWidth: 100 }}
+                                    onChange={event => { setExpensePageSize(Number(event.target.value)); setExpensePage(1); }}>
+                                    {[5, 10, 25, 50].map(size => <MenuItem key={size} value={size}>{size}</MenuItem>)}
+                                </TextField>
+                            </div>
+                            <EntryDetails type="expense" />
                             <TableContainer>
                                 <Table>
                                     <TableHead>
@@ -282,18 +273,18 @@ const ExpenseForm = ({ onSuccess }) => {
                                         </TableRow>
                                     </TableHead>
                                     <TableBody>
-                                        {recentExpenses.slice(expenseFiltered ? (expensePage - 1) * expensePageSize : 0, expenseFiltered ? expensePage * expensePageSize : recentExpenses.length).map((row) => (
+                                        {recentExpenses.map((row) => (
                                             <TableRow key={row.id} hover onClick={() => viewEntry(row.id)} sx={{ cursor: 'pointer' }}>
                                                 <TableCell>{new Date(`${row.date}T00:00:00`).toLocaleDateString()}</TableCell>
-                                                <TableCell><Chip label={row.category} color="primary" variant="outlined" size="small" /></TableCell>
+                                                <TableCell><Chip label={row.refundOf ? 'Refund · ' + row.category : row.category} color="primary" variant="outlined" size="small" /></TableCell>
                                                 <TableCell>{row.paymentMethod}</TableCell>
                                                 <TableCell sx={{ color: 'text.secondary', maxWidth: 200 }} noWrap>{row.notes}</TableCell>
-                                                <TableCell align="right" sx={{ fontWeight: 'bold', color: 'error.main' }}>
-                                                    {formatMoney(row.amount)}
+                                                <TableCell align="right" sx={{ fontWeight: 'bold', color: row.refundOf ? 'success.main' : 'error.main' }}>
+                                                    {row.refundOf && '−'}{formatMoney(row.amount)}
                                                 </TableCell>
                                                 <TableCell>
                                                     <Button size="small" onClick={event => { event.stopPropagation(); viewEntry(row.id); }}>Details</Button>
-                                                    <Button size="small" startIcon={<EditIcon />} onClick={event => { event.stopPropagation(); const next = new URLSearchParams(params); next.set('entry', row.id); next.set('edit', '1'); setParams(next); }}>Edit</Button>
+                                                    {!row.refundOf && <Button size="small" startIcon={<EditIcon />} onClick={event => { event.stopPropagation(); const next = new URLSearchParams(params); next.set('entry', row.id); next.set('edit', '1'); setParams(next); }}>Edit</Button>}
                                                     <Button size="small" color="error" startIcon={<DeleteIcon />} onClick={event => { event.stopPropagation(); const next = new URLSearchParams(params); next.set('entry', row.id); next.set('confirmDelete', '1'); setParams(next); }}>Delete</Button>
                                                 </TableCell>
                                             </TableRow>
@@ -306,11 +297,11 @@ const ExpenseForm = ({ onSuccess }) => {
                                     </TableBody>
                                 </Table>
                             </TableContainer>
-                            {(expenseFiltered ? recentExpenses.length > expensePageSize : expensePage > 1 || expensePagination.hasMore) && (
+                            {(expensePage > 1 || expensePagination.hasMore) && (
                                 <Box className="ledger-history-pages">
                                     <Button disabled={expensePage === 1} onClick={() => setExpensePage(page => page - 1)}>Previous</Button>
-                                    <Typography component="span">Page {expensePage}{expenseFiltered ? '' : ` of ${Math.max(1, Math.ceil(expensePagination.total / expensePageSize))}`}</Typography>
-                                    <Button disabled={expenseFiltered ? expensePage * expensePageSize >= recentExpenses.length : !expensePagination.hasMore} onClick={() => setExpensePage(page => page + 1)}>Next</Button>
+                                    <Typography component="span">Page {expensePage}{` of ${Math.max(1, Math.ceil(expensePagination.total / expensePageSize))}`}</Typography>
+                                    <Button disabled={!expensePagination.hasMore} onClick={() => setExpensePage(page => page + 1)}>Next</Button>
                                 </Box>
                             )}
                         </CardContent>
@@ -323,10 +314,6 @@ const ExpenseForm = ({ onSuccess }) => {
             </Snackbar>
         </Box>
     );
-};
-
-ExpenseForm.propTypes = {
-  onSuccess: PropTypes.func,
 };
 
 export default ExpenseForm;

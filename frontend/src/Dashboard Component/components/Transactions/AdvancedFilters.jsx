@@ -1,3 +1,4 @@
+import { useAppContext } from '../../context/dashboardContext';
 import PropTypes from 'prop-types';
 import { useState } from 'react';
 import {
@@ -19,69 +20,41 @@ import {
   Clear as ClearIcon,
   Search as SearchIcon
 } from '@mui/icons-material';
-import { useAppContext } from '../../context/dashboardContext';
+
 import { expenseCategories, incomeSources } from '../../utils/categoryOptions';
 
-const AdvancedFilters = ({ type = 'expense', onFilterResults, onClear }) => {
-  const { filterTransactions, filterIncomes } = useAppContext();
+const AdvancedFilters = ({ type = 'expense', onApply, onClear, topLevel, subcategoriesOf }) => {
+
+  const { wallet } = useAppContext();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filters, setFilters] = useState({
-    start_date: '',
+    q: '', accountId: '', start_date: '',
     end_date: '',
     min_amount: '',
     max_amount: '',
     category: '',
     source: '',
-    payment_method: ''
+    tag: '', subcategory: '', payment_method: ''
   });
-  const [loading, setLoading] = useState(false);
+
   const [errorMessage, setErrorMessage] = useState('');
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFilters(prev => ({ ...prev, [name]: value }));
+    setFilters(prev => ({ ...prev, [name]: value, subcategory: ['category', 'source'].includes(name) ? '' : name === 'subcategory' ? value : prev.subcategory }));
   };
 
-  const handleClearFilters = () => {
-    setErrorMessage('');
-    onClear();
-    setFilters({
-      start_date: '',
-      end_date: '',
-      min_amount: '',
-      max_amount: '',
-      category: '',
-      source: '',
-      payment_method: ''
-    });
-  };
-
-  const handleApplyFilters = async () => {
-    setLoading(true);
-    setErrorMessage('');
-    try {
-      // Remove empty filters
-      const activeFilters = Object.entries(filters).reduce((acc, [key, value]) => {
-        if (value !== '') {
-          acc[key] = value;
-        }
-        return acc;
-      }, {});
-      
-      let results;
-      if (type === 'expense') {
-        results = await filterTransactions(activeFilters);
-      } else {
-        results = await filterIncomes(activeFilters);
-      }
-      
-      onFilterResults(results);
-    } catch (error) {
-      setErrorMessage(error.message);
-    } finally {
-      setLoading(false);
+  const handleApplyFilters = () => {
+    if (filters.start_date && filters.end_date && filters.start_date > filters.end_date) {
+      setErrorMessage('Start date must be on or before end date.');
+      return;
     }
+    setErrorMessage('');
+    onApply(Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== '')));
   };
+  const children = subcategoriesOf(filters.source || filters.category);
+  const labels = topLevel.length ? topLevel.map(item => item.name)
+    : type === 'expense' ? expenseCategories : incomeSources;
 
   const paymentMethods = [
     'Cash',
@@ -112,6 +85,16 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults, onClear }) => {
         <Box sx={{ mt: 2 }}>
           {errorMessage && <Alert severity="error" sx={{ mb: 2 }}>{errorMessage}</Alert>}
           <Grid container spacing={2}>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth name="q" label="Search labels, notes or payment methods" value={filters.q}
+                onChange={handleChange} inputProps={{ maxLength: 100 }} />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth select name="accountId" label="Account" value={filters.accountId} onChange={handleChange}>
+                <MenuItem value="">All accounts</MenuItem>
+                {wallet?.accounts.map(a => <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}
+              </TextField>
+            </Grid>
             <Grid item xs={12} sm={6}>
               <TextField
                 fullWidth
@@ -185,7 +168,7 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults, onClear }) => {
                     label="Category"
                   >
                     <MenuItem value="">All</MenuItem>
-                    {expenseCategories.map(category => (
+                    {labels.map(category => (
                       <MenuItem key={category} value={category}>{category}</MenuItem>
                     ))}
                   </Select>
@@ -201,21 +184,30 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults, onClear }) => {
                     label="Source"
                   >
                     <MenuItem value="">All</MenuItem>
-                    {incomeSources.map(source => (
+                    {labels.map(source => (
                       <MenuItem key={source} value={source}>{source}</MenuItem>
                     ))}
                   </Select>
                 </FormControl>
               )}
             </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth name="tag" label="Tag" value={filters.tag} onChange={handleChange} />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth select name="subcategory" label="Subcategory" disabled={!children.length}
+                value={filters.subcategory} onChange={handleChange}>
+                <MenuItem value="">All</MenuItem>
+                {children.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
+              </TextField>
+            </Grid>
           </Grid>
-          
+
           <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 2, gap: 1 }}>
             <Button
               variant="outlined"
               startIcon={<ClearIcon />}
-              onClick={handleClearFilters}
-              disabled={loading}
+              onClick={onClear}
             >
               Clear
             </Button>
@@ -224,9 +216,8 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults, onClear }) => {
               color="primary"
               startIcon={<SearchIcon />}
               onClick={handleApplyFilters}
-              disabled={loading}
             >
-              {loading ? 'Filtering...' : 'Apply Filters'}
+              Apply Filters
             </Button>
           </Box>
         </Box>
@@ -236,7 +227,9 @@ const AdvancedFilters = ({ type = 'expense', onFilterResults, onClear }) => {
 };
 
 AdvancedFilters.propTypes = {
-  onFilterResults: PropTypes.func.isRequired,
+  topLevel: PropTypes.array.isRequired,
+  subcategoriesOf: PropTypes.func.isRequired,
+  onApply: PropTypes.func.isRequired,
   onClear: PropTypes.func.isRequired,
   type: PropTypes.oneOf(['income', 'expense']),
 };

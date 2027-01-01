@@ -6,6 +6,12 @@
 
 const DB_NAME = 'spendsmart-offline';
 const STORE = 'pending-creates';
+let queueOwner = null;
+let syncing = false;
+
+export function setQueueOwner(userId) {
+  queueOwner = userId == null ? null : String(userId);
+}
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -27,9 +33,9 @@ async function withStore(mode, fn) {
     const tx = db.transaction(STORE, mode);
     const store = tx.objectStore(STORE);
     const result = fn(store);
-    tx.oncomplete = () => resolve(result);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
+    tx.oncomplete = () => { db.close(); resolve(result); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.onabort = () => { db.close(); reject(tx.error); };
   });
 }
 
@@ -39,7 +45,10 @@ export function newIdempotencyKey() {
 }
 
 export async function queueCreate(kind, payload) {
+  if (!queueOwner) throw new Error('Sign in before saving offline entries.');
+  if (!['income', 'expense'].includes(kind)) throw new Error('Unsupported offline entry type');
   const item = {
+    ownerId: queueOwner,
     key: payload.idempotencyKey || newIdempotencyKey(),
     kind, // 'income' | 'expense'
     payload: { ...payload },
@@ -52,11 +61,16 @@ export async function queueCreate(kind, payload) {
 }
 
 export async function listQueued() {
+  const owner = queueOwner;
+  if (!owner) return [];
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const request = db.transaction(STORE, 'readonly').objectStore(STORE).getAll();
-    request.onsuccess = () => resolve(request.result || []);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      db.close();
+      resolve((request.result || []).filter(item => item.ownerId === owner));
+    };
+    request.onerror = () => { db.close(); reject(request.error); };
   });
 }
 
@@ -74,26 +88,52 @@ export async function removeQueued(key) {
 // Sync: POST each pending create with its idempotency key. A 200 with
 // idempotentReplay also counts as synced (server already has it).
 export async function syncQueued(post) {
-  const items = (await listQueued()).filter(i => i.state === 'pending');
+  if (syncing || !queueOwner) return [];
+  syncing = true;
+  const owner = queueOwner;
   const results = [];
-  for (const item of items) {
-    try {
-      const response = await post(item.kind === 'income' ? '/add-income' : '/add-expense', {
-        ...item.payload,
-        idempotencyKey: item.key,
-      });
-      void response;
-      await updateQueued(item.key, { state: 'synced' });
-      await removeQueued(item.key);
-      results.push({ key: item.key, status: 'synced' });
-    } catch (error) {
-      await updateQueued(item.key, { state: 'failed', error: String(error?.message || error) });
-      results.push({ key: item.key, status: 'failed', error: String(error?.message || error) });
+  try {
+    const items = (await listQueued()).filter(i => ['pending', 'failed'].includes(i.state));
+    for (const item of items) {
+      if (queueOwner !== owner) break;
+      try {
+        await post(item.kind === 'income' ? '/add-income' : '/add-expense', {
+          ...item.payload,
+          idempotencyKey: item.key,
+          expectedUserId: owner,
+        });
+        await removeQueued(item.key);
+        results.push({ key: item.key, status: 'synced' });
+      } catch (error) {
+        const transient = !error.status || error.status >= 500 || [401, 429].includes(error.status);
+        await updateQueued(item.key, { state: transient ? 'pending' : 'failed', error: String(error?.message || error) });
+        results.push({ key: item.key, status: 'failed', error: String(error?.message || error) });
+        if (transient) break;
+      }
     }
-  }
-  return results;
+    return results;
+  } finally { syncing = false; }
 }
 
 export function isOnline() {
   return navigator.onLine !== false;
+}
+
+export async function createWithOfflineFallback(kind, payload, post) {
+  const owner = queueOwner;
+  if (!owner) throw new Error('Sign in before saving entries.');
+  const ownedPayload = { ...payload, expectedUserId: owner };
+  if (isOnline()) {
+    try {
+      await post(ownedPayload);
+      return false;
+    } catch (error) {
+      // HTTP validation failures must stay visible. A fetch network error
+      // can mean the response was lost after commit: retain the same key.
+      if (!(error instanceof TypeError) || error.status) throw error;
+    }
+  }
+  if (queueOwner !== owner) throw new Error('Your session changed. Sign in to the original account before retrying.');
+  await queueCreate(kind, ownedPayload);
+  return true;
 }

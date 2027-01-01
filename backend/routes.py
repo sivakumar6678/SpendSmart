@@ -44,7 +44,7 @@ def logout():
 @api_bp.get('/session')
 @jwt_required()
 def session_status():
-    return jsonify(authenticated=True), 200
+    return jsonify(authenticated=True, userId=str(get_jwt_identity()), sessionId=get_jwt()['jti']), 200
 
 
 @api_bp.post('/pin/reauth')
@@ -82,6 +82,55 @@ def month_bounds(column, month, year):
     start = date(year, month, 1)
     end = date(year + (month == 12), month % 12 + 1, 1)
     return column >= start, column < end
+
+
+def _entry_query(model, user_id):
+    """Apply the same filters before counting and paging both list APIs."""
+    from models import IncomeTag, TransactionTag, Tag
+    args = request.args
+    query = model.query.filter_by(user_id=user_id)
+    if args.get('accountId'):
+        account_id = owned_account_id(user_id, int(args['accountId']))
+        query = query.filter(model.account_id == account_id)
+    if args.get('q'):
+        term = args['q'].strip().lower()
+        if len(term) > 100:
+            raise ValueError('Search up to 100 characters')
+        label = model.source if model is Income else model.category
+        query = query.filter(db.or_(*(db.func.lower(column).contains(term, autoescape=True)
+                                     for column in (label, model.notes, model.payment_method))))
+    if args.get('month'):
+        month = int(args['month'])
+        if not 1 <= month <= 12:
+            raise ValueError('Invalid month')
+        query = query.filter(db.extract('month', model.date) == month)
+    start = date.fromisoformat(args['start_date']) if args.get('start_date') else None
+    end = date.fromisoformat(args['end_date']) if args.get('end_date') else None
+    low = finite_amount(args['min_amount']) if args.get('min_amount') else None
+    high = finite_amount(args['max_amount']) if args.get('max_amount') else None
+    if (start and end and start > end) or (low is not None and high is not None and low > high):
+        raise ValueError('Invalid filter range')
+    if start:
+        query = query.filter(model.date >= start)
+    if end:
+        query = query.filter(model.date <= end)
+    if low is not None:
+        query = query.filter(model.amount >= low)
+    if high is not None:
+        query = query.filter(model.amount <= high)
+    label = 'source' if model is Income else 'category'
+    if args.get(label):
+        query = query.filter(getattr(model, label) == args[label].strip())
+    if args.get('payment_method'):
+        query = query.filter(model.payment_method == args['payment_method'])
+    if args.get('subcategory'):
+        query = query.filter(model.subcategory_id == int(args['subcategory']))
+    if args.get('tag'):
+        link, key = ((IncomeTag, IncomeTag.income_id) if model is Income
+                     else (TransactionTag, TransactionTag.transaction_id))
+        query = (query.join(link, key == model.id).join(Tag, Tag.id == link.tag_id)
+                 .filter(Tag.user_id == user_id, db.func.lower(Tag.name) == args['tag'].strip().lower()))
+    return query
 
 
 def apply_pagination(query, default_limit=200):
@@ -177,6 +226,9 @@ def _scalar_sum(query):
 def _idempotency_key_from(data):
     """Phase 6: optional client key (body field or header) for offline
     queued creates. Returns a validated key string or None."""
+    if isinstance(data, dict) and 'expectedUserId' in data:
+        if str(data['expectedUserId']) != str(get_jwt_identity()):
+            raise ValueError('Offline entry belongs to another account; sign in to its owner')
     raw = data.get('idempotencyKey') if isinstance(data, dict) else None
     if not raw:
         raw = request.headers.get('Idempotency-Key')
@@ -234,10 +286,16 @@ def login():
         # Phase 6: record this login session for list/revoke support.
         try:
             from ecosystem import record_login_session
+            from models import Category
+            from taxonomy import ensure_seeded
+            User.query.filter_by(id=user.id).with_for_update().one()
+            if not Category.query.filter_by(user_id=user.id).with_for_update().first():
+                ensure_seeded(user.id)
             record_login_session(user.id, access_token)
             db.session.commit()
         except Exception:
             db.session.rollback()
+            return jsonify(error='Could not start a session. Please try again.'), 503
         response = jsonify(message="Login successful")
         set_access_cookies(response, access_token)
         return response, 200
@@ -579,14 +637,15 @@ def get_user_income():
     try:
         # Calculate total monthly income (AUDIT-R1: derived loan interest
         # received counts once as income; principal never does)
-        today = datetime.today()
+        today = datetime.now().date()
         first_day_of_month = today.replace(day=1)
+        next_month = date(today.year + (today.month == 12), today.month % 12 + 1, 1)
 
         _, received_month = loan_interest_in_window(
-            user_id, LoanRepayment.date, first_day_of_month.date(), None)
+            user_id, LoanRepayment.date, first_day_of_month, next_month)
         total_income = (db.session.query(db.func.sum(Income.amount)).filter(
             Income.user_id == user_id,
-            Income.date >= first_day_of_month
+            Income.date >= first_day_of_month, Income.date < next_month
         ).scalar() or ZERO_MONEY) + _scalar_sum(received_month)
 
         # Calculate all-time total income
@@ -598,8 +657,9 @@ def get_user_income():
         # Get income entries (AUDIT-R3: bounded by default via
         # apply_pagination; ?limit=&offset= override).
         try:
-            income_query = Income.query.filter(Income.user_id == user_id)
-            total_entries = income_query.count()
+            income_query = _entry_query(Income, user_id)
+            total_entries, matched_amount = income_query.with_entities(
+                db.func.count(), db.func.sum(Income.amount)).one()
             recent_income = apply_pagination(income_query.order_by(Income.date.desc(), Income.id.desc())).all()
             limit = int(request.args.get('limit', 200))
             offset = int(request.args.get('offset', 0))
@@ -626,6 +686,7 @@ def get_user_income():
             'totalMonthlyIncome': total_income,
             'totalIncome': all_time_income,
             'recentIncome': recent_income_data,
+            'matchedAmount': matched_amount or ZERO_MONEY,
             'pagination': {'total': total_entries, 'limit': limit, 'offset': offset,
                            'hasMore': offset + len(recent_income) < total_entries}
         }), 200
@@ -716,14 +777,15 @@ def get_user_expenses():
     try:
         # Calculate total monthly expenses (AUDIT-R1: derived loan
         # interest paid counts once as an expense; principal never does)
-        today = datetime.today()
+        today = datetime.now().date()
         first_day_of_month = today.replace(day=1)
+        next_month = date(today.year + (today.month == 12), today.month % 12 + 1, 1)
 
         paid_month, _ = loan_interest_in_window(
-            user_id, LoanRepayment.date, first_day_of_month.date(), None)
+            user_id, LoanRepayment.date, first_day_of_month, next_month)
         total_expenses = (db.session.query(db.func.sum(expense_amount())).filter(
             Transaction.user_id == user_id,
-            Transaction.date >= first_day_of_month
+            Transaction.date >= first_day_of_month, Transaction.date < next_month
         ).scalar() or ZERO_MONEY) + _scalar_sum(paid_month)
 
         # Calculate all-time total expenses
@@ -734,8 +796,9 @@ def get_user_expenses():
 
         # Get expense entries (AUDIT-R3: bounded by default).
         try:
-            expense_query = Transaction.query.filter(Transaction.user_id == user_id)
-            total_entries = expense_query.count()
+            expense_query = _entry_query(Transaction, user_id)
+            total_entries, matched_amount = expense_query.with_entities(
+                db.func.count(), db.func.sum(expense_amount())).one()
             recent_expenses = apply_pagination(expense_query.order_by(Transaction.date.desc(), Transaction.id.desc())).all()
             limit = int(request.args.get('limit', 200))
             offset = int(request.args.get('offset', 0))
@@ -763,6 +826,7 @@ def get_user_expenses():
             'totalMonthlyExpenses': total_expenses,
             'totalExpenses': all_time_expenses,
             'recentExpenses': recent_expense_data,
+            'matchedAmount': matched_amount or ZERO_MONEY,
             'pagination': {'total': total_entries, 'limit': limit, 'offset': offset,
                            'hasMore': offset + len(recent_expenses) < total_entries}
         }), 200
@@ -961,12 +1025,19 @@ def _budget_view(budget):
 def get_budgets():
     user_id = get_jwt_identity()
     try:
-        budgets = apply_pagination(Budget.query.filter_by(user_id=user_id)).all()
+        budgets = apply_pagination(Budget.query.filter_by(user_id=user_id).order_by(Budget.id)).all()
     except ValueError as error:
         return jsonify(error=str(error)), 400
-    return jsonify({
-        'budgets': [_budget_view(b) for b in budgets]
-    }), 200
+    rows = []
+    for budget in budgets:
+        row = _budget_view(budget)
+        if request.args.get('includeActuals') == '1':
+            spent = _get_budget_spent(user_id, budget)
+            effective = row['effectiveAmount']
+            row.update(spent=spent, remaining=effective - spent,
+                       percentage=float(spent * 100 / effective) if effective > 0 else 0)
+        rows.append(row)
+    return jsonify(budgets=rows), 200
 
 
 @api_bp.route('/budgets', methods=['POST'])
@@ -1347,7 +1418,7 @@ def get_saving_goals():
     try:
         goals_query = SavingGoal.query.filter_by(user_id=user_id).order_by(
             SavingGoal.priority.asc(), SavingGoal.target_date.asc(),
-            SavingGoal.created_at.desc())
+            SavingGoal.created_at.desc(), SavingGoal.id.desc())
         goals = apply_pagination(goals_query).all()
     except ValueError as error:
         return jsonify(error=str(error)), 400
@@ -1556,9 +1627,11 @@ def emergency_fund_coverage():
 @jwt_required()
 def get_notifications():
     user_id = get_jwt_identity()
-    notifications = Notification.query.filter_by(user_id=user_id).order_by(
-        Notification.created_at.desc()
-    ).limit(50).all()
+    try:
+        notifications = apply_pagination(Notification.query.filter_by(user_id=user_id).order_by(
+            Notification.created_at.desc(), Notification.id.desc()), default_limit=50).all()
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
 
     unread_count = Notification.query.filter_by(user_id=user_id, read=False).count()
     return jsonify({
@@ -2114,6 +2187,8 @@ def refund_transaction(transaction_id):
                         tags_for(user_id, Transaction, original.id))
         record_change(user_id, 'expense', refund.id, 'create', None,
                       snapshot(refund, 'expense'))
+        # AUDIT-R1: refund creation lowers the balance; prove capacity at the refund date.
+        assert_pocket_capacity(user_id, refund.account_id, refund_date)
         db.session.commit()
         return jsonify(id=refund.id, refundOf=refund.refund_of, amount=refund.amount,
                        category=refund.category, date=refund.date.isoformat()), 201
@@ -2131,36 +2206,8 @@ def refund_transaction(transaction_id):
 def filter_transactions():
     user_id = get_jwt_identity()
 
-    query = Transaction.query.filter_by(user_id=user_id)
-
     try:
-        if request.args.get('start_date'):
-            query = query.filter(Transaction.date >= datetime.strptime(request.args['start_date'], '%Y-%m-%d').date())
-        if request.args.get('end_date'):
-            query = query.filter(Transaction.date <= datetime.strptime(request.args['end_date'], '%Y-%m-%d').date())
-        if request.args.get('min_amount'):
-            query = query.filter(Transaction.amount >= finite_amount(request.args['min_amount']))
-        if request.args.get('max_amount'):
-            query = query.filter(Transaction.amount <= finite_amount(request.args['max_amount']))
-    except ValueError:
-        return jsonify({'error': 'Enter valid dates and amounts for the filters'}), 400
-    if request.args.get('category'):
-        query = query.filter(Transaction.category == request.args['category'])
-    # Phase 2.2: subcategory (by id) and tag (exact name) filters.
-    if request.args.get('subcategory'):
-        try:
-            query = query.filter(Transaction.subcategory_id == int(request.args['subcategory']))
-        except ValueError:
-            return jsonify({'error': 'Enter a valid subcategory id'}), 400
-    if request.args.get('tag'):
-        from models import Tag, TransactionTag
-        query = query.join(TransactionTag, TransactionTag.transaction_id == Transaction.id) \
-            .join(Tag, Tag.id == TransactionTag.tag_id) \
-            .filter(Tag.user_id == user_id, db.func.lower(Tag.name) == request.args['tag'].strip().lower())
-    if request.args.get('payment_method'):
-        query = query.filter(Transaction.payment_method == request.args['payment_method'])
-
-    try:
+        query = _entry_query(Transaction, user_id)
         transactions = apply_pagination(query.order_by(Transaction.date.desc(), Transaction.id.desc())).all()
     except ValueError as error:
         return jsonify(error=str(error)), 400
@@ -2322,36 +2369,8 @@ def delete_income(income_id):
 def filter_incomes():
     user_id = get_jwt_identity()
 
-    query = Income.query.filter_by(user_id=user_id)
-
     try:
-        if request.args.get('start_date'):
-            query = query.filter(Income.date >= datetime.strptime(request.args['start_date'], '%Y-%m-%d').date())
-        if request.args.get('end_date'):
-            query = query.filter(Income.date <= datetime.strptime(request.args['end_date'], '%Y-%m-%d').date())
-        if request.args.get('min_amount'):
-            query = query.filter(Income.amount >= finite_amount(request.args['min_amount']))
-        if request.args.get('max_amount'):
-            query = query.filter(Income.amount <= finite_amount(request.args['max_amount']))
-    except ValueError:
-        return jsonify({'error': 'Enter valid dates and amounts for the filters'}), 400
-    if request.args.get('source'):
-        query = query.filter(Income.source == request.args['source'])
-    # Phase 2.2: subcategory/tag filters (mirror of transactions).
-    if request.args.get('subcategory'):
-        try:
-            query = query.filter(Income.subcategory_id == int(request.args['subcategory']))
-        except ValueError:
-            return jsonify({'error': 'Enter a valid subcategory id'}), 400
-    if request.args.get('tag'):
-        from models import IncomeTag, Tag
-        query = query.join(IncomeTag, IncomeTag.income_id == Income.id) \
-            .join(Tag, Tag.id == IncomeTag.tag_id) \
-            .filter(Tag.user_id == user_id, db.func.lower(Tag.name) == request.args['tag'].strip().lower())
-    if request.args.get('payment_method'):
-        query = query.filter(Income.payment_method == request.args['payment_method'])
-
-    try:
+        query = _entry_query(Income, user_id)
         incomes = apply_pagination(query.order_by(Income.date.desc(), Income.id.desc())).all()
     except ValueError as error:
         return jsonify(error=str(error)), 400

@@ -1,3 +1,4 @@
+import RecordList from '../../workspace/RecordList';
 import {
   Box,
   Typography,
@@ -71,8 +72,8 @@ const AchievementsList = () => {
         Your Achievements
       </Typography>
       
-      <Grid container spacing={3}>
-        {achievements.map((achievement) => {
+      <RecordList rows={achievements} label='achievements' text={a => [a.title, a.description]} group={a => getBadgeProps(a.badge_type).label} date={a => a.date_earned}>{page => <Grid container spacing={3}>
+        {page.map((achievement) => {
           const { icon, color, label } = getBadgeProps(achievement.badge_type);
           
           return (
@@ -114,7 +115,7 @@ const AchievementsList = () => {
             </Grid>
           );
         })}
-      </Grid>
+      </Grid>}</RecordList>
     </Box>
   );
 };

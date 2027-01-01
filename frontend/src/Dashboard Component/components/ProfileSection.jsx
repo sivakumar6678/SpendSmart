@@ -1,5 +1,7 @@
+import { useAppContext } from '../context/dashboardContext';
+import { Link } from 'react-router-dom';
 import PropTypes from 'prop-types';
-import { formatMoney, moneyValue, differenceMoney } from '../workspace/money';
+import { formatMoney, toMinorUnits, differenceMoney } from '../workspace/money';
 import { profileImageUrl } from '../../services/api.js';
 import {
   Typography, Box, Paper, Button, Avatar,
@@ -40,14 +42,15 @@ const StatCard = ({ label, value, color, icon: Icon }) => (
 );
 
 const ProfileSection = ({ userData, onEditProfile }) => {
+  const { wallet } = useAppContext();
   if (!userData) return null;
 
   const balance = userData.accountBalance !== undefined && userData.accountBalance !== null
-    ? moneyValue(userData.accountBalance)
+    ? userData.accountBalance
     : differenceMoney(userData.totalIncome, userData.totalExpenses);
-  const totalIncome = moneyValue(userData.totalIncome ?? userData.totalMonthlyIncome ?? 0);
-  const totalExpenses = moneyValue(userData.totalExpenses ?? userData.totalMonthlyExpenses ?? 0);
-  const balanceColor = balance >= 0 ? 'success' : 'error';
+  const totalIncome = userData.totalIncome ?? userData.totalMonthlyIncome ?? 0;
+  const totalExpenses = userData.totalExpenses ?? userData.totalMonthlyExpenses ?? 0;
+  const balanceColor = toMinorUnits(balance) >= 0n ? 'success' : 'error';
 
   const fmt = (n) => formatMoney(n);
 
@@ -116,11 +119,14 @@ const ProfileSection = ({ userData, onEditProfile }) => {
       {/* Financial summary */}
       <Typography variant="h6" fontWeight="600" gutterBottom>
         Financial Summary
+        <Button sx={{ ml: 1 }} component={Link} to="/dashboard/accounts">
+          Available today {wallet ? fmt(wallet.availableBalance) : '—'}
+        </Button>
       </Typography>
       <Grid container spacing={2}>
         <Grid item xs={12} sm={4}>
           <StatCard
-            label="Net Balance (All Time)"
+            label="Income less expenses (all time)"
             value={fmt(balance)}
             color={balanceColor}
             icon={WalletIcon}

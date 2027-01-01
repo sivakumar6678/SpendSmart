@@ -1,4 +1,4 @@
-import PropTypes from 'prop-types';
+import { useAppContext } from '../context/dashboardContext';
 import EntryDetails from '../workspace/EntryDetails';
 import AccountSelect from '../workspace/AccountSelect';
 import { useSearchParams } from 'react-router-dom';
@@ -7,8 +7,8 @@ import { apiService } from '../../services/api.js';
 import { formatMoney } from '../workspace/money';
 import TagInput from '../workspace/TagInput';
 import { useTaxonomy } from '../workspace/useTaxonomy';
-import { isOnline, newIdempotencyKey, queueCreate } from '../../offlineQueue';
-import { useState, useEffect } from "react";
+import { createWithOfflineFallback, newIdempotencyKey } from '../../offlineQueue';
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
     TextField,
     Autocomplete,
@@ -39,7 +39,8 @@ import {
     Delete as DeleteIcon,
 } from '@mui/icons-material';
 
-const IncomeForm = ({ onSuccess }) => {
+const IncomeForm = () => {
+  const { revision } = useAppContext();
     const [params, setParams] = useSearchParams();
     const showForm = params.get('new') === '1';
     const setShowForm = (visible) => {
@@ -54,7 +55,7 @@ const IncomeForm = ({ onSuccess }) => {
         setParams(next);
     };
 
-    const { subcategoriesOf, tags: knownTags } = useTaxonomy('income');
+    const { topLevel, subcategoriesOf, tags: knownTags } = useTaxonomy('income');
     const [income, setIncome] = useState({
         source: "",
         amount: "",
@@ -69,21 +70,17 @@ const IncomeForm = ({ onSuccess }) => {
     const [loading, setLoading] = useState(false);
     const [message, setMessage] = useState("");
     const [severity, setSeverity] = useState("success");
-    const [originalIncome, setOriginalIncome] = useState([]);
     const [recentIncome, setRecentIncome] = useState([]);
     const [totalMonthlyIncome, setTotalMonthlyIncome] = useState(0);
     const [totalAllTimeIncome, setTotalAllTimeIncome] = useState(0);
     const [incomePage, setIncomePage] = useState(1);
-    const incomePageSize = 10;
+    const [incomePageSize, setIncomePageSize] = useState(10);
     const [incomePagination, setIncomePagination] = useState({ total: 0, hasMore: false });
-    const [incomeFiltered, setIncomeFiltered] = useState(false);
-    const [filters, setFilters] = useState({
-        month: '',
-        category: '',
-        paymentMethod: '',
-    });
+    const [month, setMonth] = useState('');
+    const [filters, setFilters] = useState({});
+    const [resetKey, setResetKey] = useState(0);
+    const requestId = useRef(0);
 
-    // Handle input changes
     const handleChange = (e) => {
         const { name, value } = e.target;
         setIncome((prevIncome) => ({
@@ -98,9 +95,8 @@ const IncomeForm = ({ onSuccess }) => {
         setLoading(true);
         try {
             const payload = { ...income, source: income.source.trim(), idempotencyKey: newIdempotencyKey() };
-            if (!isOnline()) {
+            if (await createWithOfflineFallback('income', payload, data => apiService.income.add(data))) {
                 // Phase 6: queue offline; SyncStatus replays with the key.
-                await queueCreate('income', payload);
                 window.dispatchEvent(new Event('spendsmart:queued'));
                 setMessage("Saved offline — it will sync when you reconnect.");
                 setSeverity("success");
@@ -111,7 +107,6 @@ const IncomeForm = ({ onSuccess }) => {
                 setShowForm(false);
                 return;
             }
-            await apiService.income.add(payload);
 
             setMessage("Income added successfully!");
             setSeverity("success");
@@ -126,8 +121,7 @@ const IncomeForm = ({ onSuccess }) => {
                 tags: [],
             });
             setShowForm(false);
-            fetchUserIncome(); // Refresh local data
-            if (onSuccess) onSuccess(); // Notify parent to refresh global data if needed
+            setIncomePage(1);
 
         } catch (error) {
             setMessage(error.message || "Request failed.");
@@ -137,51 +131,38 @@ const IncomeForm = ({ onSuccess }) => {
         }
     };
 
-    const fetchUserIncome = async (page = incomePage) => {
+    const fetchUserIncome = useCallback(async (page = incomePage) => {
         try {
-            const data = await apiService.income.getAll({ limit: incomePageSize, offset: (page - 1) * incomePageSize });
-            setOriginalIncome(data.recentIncome);
+            const id = ++requestId.current;
+            const data = await apiService.income.getAll({ ...filters, month, limit: incomePageSize, offset: (page - 1) * incomePageSize });
+            if (id !== requestId.current) return;
+            if (page > 1 && !data.recentIncome.length) {
+                setIncomePage(Math.max(1, Math.ceil(data.pagination.total / incomePageSize)));
+                return;
+            }
             setRecentIncome(data.recentIncome);
             setIncomePagination({
                 total: data.pagination?.total ?? data.recentIncome.length,
                 hasMore: data.pagination?.hasMore ?? false,
+                amount: data.matchedAmount,
             });
             setTotalMonthlyIncome(data.totalMonthlyIncome ?? 0);
             setTotalAllTimeIncome(data.totalIncome ?? 0);
         } catch (error) {
-            console.error(error);
+            setMessage(error.message || 'Could not load entries.');
+            setSeverity('error');
         }
-    };
+    }, [incomePage, month, filters, incomePageSize]);
 
     useEffect(() => {
-        if (!incomeFiltered) fetchUserIncome(incomePage);
-    }, [incomePage, incomeFiltered]);
+        fetchUserIncome();
+    }, [fetchUserIncome, revision]);
 
-    const handleResetFilters = () => {
-        setFilters({ month: '', category: '', paymentMethod: '' });
-        setIncomeFiltered(false);
+    const clearFilters = () => {
+        setMonth('');
+        setFilters({});
         setIncomePage(1);
-        fetchUserIncome(1);
-    };
-
-    const handleFilterChange = (e, type) => {
-        const value = e.target.value;
-        const newFilters = { ...filters, [type]: value };
-        setFilters(newFilters);
-
-        let filtered = [...originalIncome];
-        if (newFilters.month) {
-            filtered = filtered.filter(item => new Date(item.date).getMonth() + 1 === parseInt(newFilters.month));
-        }
-        if (newFilters.category) {
-            filtered = filtered.filter(item => item.source === newFilters.category);
-        }
-        if (newFilters.paymentMethod) {
-            filtered = filtered.filter(item => item.paymentMethod === newFilters.paymentMethod);
-        }
-        setIncomeFiltered(true);
-        setRecentIncome(filtered);
-        setIncomePage(1);
+        setResetKey(key => key + 1);
     };
 
     return (
@@ -233,7 +214,7 @@ const IncomeForm = ({ onSuccess }) => {
                                 <Box component="form" onSubmit={handleSubmit} sx={{ mb: 4, p: 2, bgcolor: 'background.default', borderRadius: 2 }}>
                                     <Grid container spacing={2}>
                                         <Grid item xs={12} md={6}>
-                                            <Autocomplete freeSolo options={[...new Set(['Salary', 'Freelance', 'Business', 'Rental income', 'Interest', 'Dividends', 'Pension', 'Bonus', 'Gift', 'Refund', 'From Person', ...originalIncome.map(item => item.source)])]}
+                                            <Autocomplete freeSolo options={[...new Set(['Salary', 'Freelance', 'Business', 'Rental income', 'Interest', 'Dividends', 'Pension', 'Bonus', 'Gift', 'Refund', 'From Person', ...recentIncome.map(item => item.source)])]}
                                                 inputValue={income.source}
                                                 onInputChange={(_event, source) => setIncome(old => ({ ...old, source }))}
                                                 renderInput={props => <TextField {...props} required label="Income source" helperText="Choose a source or type your own, such as Salary — Company A." />} />
@@ -277,17 +258,26 @@ const IncomeForm = ({ onSuccess }) => {
                             </Collapse>
 
                             <Box sx={{ display: 'flex', gap: 2, mb: 3, flexWrap: 'wrap' }}>
-                                <TextField select size="small" label="Month" value={filters.month} onChange={(e) => handleFilterChange(e, 'month')} sx={{ minWidth: 150 }}>
+                                <TextField select size="small" label="Month" value={month} onChange={e => { setMonth(e.target.value); setIncomePage(1); }} sx={{ minWidth: 150 }}>
                                     <MenuItem value="">All Months</MenuItem>
                                     {Array.from({ length: 12 }, (_, i) => (
                                         <MenuItem key={i + 1} value={i + 1}>{new Date(0, i).toLocaleString('en-US', { month: 'long' })}</MenuItem>
                                     ))}
                                 </TextField>
-                                <Button variant="outlined" startIcon={<ClearIcon />} onClick={handleResetFilters}>Clear Filters</Button>
+                                <Button variant="outlined" startIcon={<ClearIcon />} onClick={clearFilters}>Clear Filters</Button>
                             </Box>
 
-                            <AdvancedFilters type="income" onFilterResults={results => { setIncomeFiltered(true); setRecentIncome(results); setIncomePage(1); }} onClear={() => { setIncomeFiltered(false); setIncomePage(1); fetchUserIncome(1); }} />
-                            <EntryDetails type="income" onChange={async () => { await fetchUserIncome(); await onSuccess?.(); }} />
+                            <AdvancedFilters key={resetKey} type="income" onApply={values => { setFilters(values); setIncomePage(1); }} onClear={clearFilters} topLevel={topLevel} subcategoriesOf={subcategoriesOf} />
+                            <div className="ledger-controls" style={{ marginBlock: 12 }}>
+                                <Typography role="status" variant="body2">
+                                    {incomePagination.total} matching entries · Net across all pages {formatMoney(incomePagination.amount)}
+                                </Typography>
+                                <TextField select size="small" label="Per page" value={incomePageSize} sx={{ minWidth: 100 }}
+                                    onChange={event => { setIncomePageSize(Number(event.target.value)); setIncomePage(1); }}>
+                                    {[5, 10, 25, 50].map(size => <MenuItem key={size} value={size}>{size}</MenuItem>)}
+                                </TextField>
+                            </div>
+                            <EntryDetails type="income" />
                             <TableContainer>
                                 <Table>
                                     <TableHead>
@@ -301,7 +291,7 @@ const IncomeForm = ({ onSuccess }) => {
                                         </TableRow>
                                     </TableHead>
                                     <TableBody>
-                                        {recentIncome.slice(incomeFiltered ? (incomePage - 1) * incomePageSize : 0, incomeFiltered ? incomePage * incomePageSize : recentIncome.length).map((row) => (
+                                        {recentIncome.map((row) => (
                                             <TableRow key={row.id} hover onClick={() => viewEntry(row.id)} sx={{ cursor: 'pointer' }}>
                                                 <TableCell>{new Date(`${row.date}T00:00:00`).toLocaleDateString()}</TableCell>
                                                 <TableCell><Chip label={row.source} color="success" variant="outlined" size="small" /></TableCell>
@@ -325,11 +315,11 @@ const IncomeForm = ({ onSuccess }) => {
                                     </TableBody>
                                 </Table>
                             </TableContainer>
-                            {(incomeFiltered ? recentIncome.length > incomePageSize : incomePage > 1 || incomePagination.hasMore) && (
+                            {(incomePage > 1 || incomePagination.hasMore) && (
                                 <Box className="ledger-history-pages">
                                     <Button disabled={incomePage === 1} onClick={() => setIncomePage(page => page - 1)}>Previous</Button>
-                                    <Typography component="span">Page {incomePage}{incomeFiltered ? '' : ` of ${Math.max(1, Math.ceil(incomePagination.total / incomePageSize))}`}</Typography>
-                                    <Button disabled={incomeFiltered ? incomePage * incomePageSize >= recentIncome.length : !incomePagination.hasMore} onClick={() => setIncomePage(page => page + 1)}>Next</Button>
+                                    <Typography component="span">Page {incomePage}{` of ${Math.max(1, Math.ceil(incomePagination.total / incomePageSize))}`}</Typography>
+                                    <Button disabled={!incomePagination.hasMore} onClick={() => setIncomePage(page => page + 1)}>Next</Button>
                                 </Box>
                             )}
                         </CardContent>
@@ -342,10 +332,6 @@ const IncomeForm = ({ onSuccess }) => {
             </Snackbar>
         </Box>
     );
-};
-
-IncomeForm.propTypes = {
-  onSuccess: PropTypes.func,
 };
 
 export default IncomeForm;

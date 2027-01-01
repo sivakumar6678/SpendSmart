@@ -127,6 +127,9 @@ def transaction_history():
     kind = request.args.get('type', '')
     try:
         page = int(request.args.get('page', 1))
+        size = int(request.args.get('size', PAGE_SIZE))
+        if not 1 <= size <= 100:
+            raise ValueError
         start = date.fromisoformat(request.args['start']) if request.args.get('start') else None
         end = date.fromisoformat(request.args['end']) if request.args.get('end') else None
         if start and end and start > end:
@@ -134,7 +137,7 @@ def transaction_history():
     except ValueError:
         return jsonify(error='Enter a valid date range and page'), 400
     if not 1 <= page <= 100_000 or len(term) > 100 or kind not in (
-            '', 'income', 'expense', 'transfer', 'refund', 'adjustment',
+            '', 'earnings', 'spending', 'purchases', 'income', 'expense', 'transfer', 'refund', 'adjustment',
             'interest_paid', 'interest_received'):
         return jsonify(error='Invalid transaction history filters'), 400
 
@@ -145,6 +148,18 @@ def transaction_history():
         'interest': interest_rows(user_id),
         'adjustment': adjustment_rows(user_id),
     }
+    if request.args.get('accountId'):
+        try:
+            account_id = int(request.args['accountId'])
+        except ValueError:
+            return jsonify(error='Choose a valid account'), 400
+        if not Account.query.filter_by(id=account_id, user_id=user_id).first():
+            return jsonify(error='Choose an account you own'), 400
+        for key, model in [('income', Income), ('expense', Transaction),
+                           ('interest', LoanRepayment), ('adjustment', Adjustment)]:
+            sources[key] = sources[key].where(model.account_id == account_id)
+        sources['transfer'] = sources['transfer'].where(or_(
+            AccountTransfer.from_account_id == account_id, AccountTransfer.to_account_id == account_id))
     # Phase 2.2: ?tag= / ?subcategory= narrow income+expense sources
     # (exact tag match; transfers/interest have no taxonomy).
     tag_filter = request.args.get('tag', '').strip().lower()
@@ -169,7 +184,32 @@ def transaction_history():
         sources['transfer'] = sources['transfer'].where(literal(False))
         sources['interest'] = sources['interest'].where(literal(False))
         sources['adjustment'] = sources['adjustment'].where(literal(False))
-    if kind == 'expense':
+    # Report links keep exact labels and derived interest separate from
+    # free-text search. A loan name is not its reporting category.
+    label = request.args.get('label')
+    method = request.args.get('method')
+    if label or method:
+        if len(label or '') > 255 or len(method or '') > 255:
+            return jsonify(error='Invalid report filter'), 400
+        if label:
+            sources['income'] = sources['income'].where(Income.source == label)
+            sources['expense'] = sources['expense'].where(Transaction.category == label)
+            if label != INTEREST_LABEL:
+                sources['interest'] = sources['interest'].where(literal(False))
+        if method:
+            sources['income'] = sources['income'].where(Income.payment_method == method)
+            sources['expense'] = sources['expense'].where(Transaction.payment_method == method)
+            if method != LOAN_METHOD:
+                sources['interest'] = sources['interest'].where(literal(False))
+        for key in ('transfer', 'adjustment'):
+            sources[key] = sources[key].where(literal(False))
+    if kind == 'spending':
+        selected = union_all(sources['expense'], sources['interest'].where(Loan.direction == 'borrowed'))
+    elif kind == 'earnings':
+        selected = union_all(sources['income'], sources['interest'].where(Loan.direction == 'lent'))
+    elif kind == 'purchases':
+        selected = sources['expense']
+    elif kind == 'expense':
         selected = sources['expense'].where(Transaction.refund_of.is_(None))
     elif kind == 'refund':
         selected = sources['expense'].where(Transaction.refund_of.isnot(None))
@@ -195,9 +235,11 @@ def transaction_history():
         query = query.where(or_(*(func.lower(column).contains(term, autoescape=True)
                                   for column in (rows.c.label, rows.c.notes, rows.c.paymentMethod,
                                                  rows.c.account, rows.c.destination))))
+    count = db.session.scalar(select(func.count()).select_from(query.subquery()))
+    page = min(page, max(1, (count + size - 1) // size))
     page_rows = db.session.execute(
         query.order_by(rows.c.date.desc(), rows.c.type, rows.c.id.desc())
-        .offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE + 1)
+        .offset((page - 1) * size).limit(size)
     ).mappings().all()
-    return jsonify(items=[dict(row, date=row.date.isoformat()) for row in page_rows[:PAGE_SIZE]],
-                   hasMore=len(page_rows) > PAGE_SIZE)
+    return jsonify(items=[dict(row, date=row.date.isoformat()) for row in page_rows],
+                   page=page, size=size, total=count, hasMore=page * size < count)

@@ -1,4 +1,5 @@
-import React from 'react';
+import RecordList from '../../workspace/RecordList';
+
 import {
   Box,
   Typography,
@@ -17,23 +18,31 @@ import {
   CheckCircle as CheckCircleIcon
 } from '@mui/icons-material';
 import { useAppContext } from '../../context/dashboardContext';
-import { useEffect, useState } from 'react';
-import { Alert, Button, TextField } from '@mui/material';
+import { useEffect, useState, useRef } from 'react';
+import { Alert, Button, TextField, MenuItem } from '@mui/material';
 import { apiService } from '../../../services/api';
 import { formatMoney } from '../../workspace/money';
 
 const FinancialInsights = () => {
-  const { insights, loading } = useAppContext();
+  const { insights, loading, revision, wallet } = useAppContext();
   // Phase 5 (Module 04): forecasts, safe-to-spend, health, summaries,
   // affordability simulator — all estimates labeled, nothing posted.
   const [forecast, setForecast] = useState(null);
   const [safe, setSafe] = useState(null);
   const [health, setHealth] = useState(null);
   const [summaries, setSummaries] = useState(null);
+  const [account, setAccount] = useState('');
   const [simAmount, setSimAmount] = useState('');
   const [simResult, setSimResult] = useState(null);
+  const [partial, setPartial] = useState(false);
+  const simulationId = useRef(0);
+  const clearSimulation = () => {
+    simulationId.current += 1;
+    setSimResult(null);
+  };
   useEffect(() => {
     let active = true;
+    clearSimulation();
     Promise.allSettled([
       apiService.get('/intelligence/forecast'),
       apiService.get('/intelligence/safe-to-spend'),
@@ -41,20 +50,24 @@ const FinancialInsights = () => {
       apiService.get('/intelligence/summaries'),
     ]).then(([f, s, h, sum]) => {
       if (!active) return;
-      if (f.status === 'fulfilled') setForecast(f.value);
-      if (s.status === 'fulfilled') setSafe(s.value);
-      if (h.status === 'fulfilled') setHealth(h.value);
-      if (sum.status === 'fulfilled') setSummaries(sum.value.summaries);
+      setPartial([f, s, h, sum].some(result => result.status === 'rejected'));
+      setForecast(f.value ?? null);
+      setSafe(s.value ?? null);
+      setHealth(h.value ?? null);
+      setSummaries(sum.value?.summaries ?? null);
     });
     return () => { active = false; };
-  }, []);
+  }, [revision]);
+  const risks = forecast?.budgetExhaustion?.filter(b => b.willExceed) ?? [];
   const runSimulator = async () => {
+    const id = ++simulationId.current;
     try {
-      setSimResult(await apiService.post('/intelligence/simulator/affordability', {
-        amount: simAmount,
-      }));
+      const result = await apiService.post('/intelligence/simulator/affordability', {
+        amount: simAmount, accountId: account || null,
+      });
+      if (id === simulationId.current) setSimResult(result);
     } catch (e) {
-      setSimResult({ error: e.message });
+      if (id === simulationId.current) setSimResult({ error: e.message });
     }
   };
 
@@ -65,25 +78,6 @@ const FinancialInsights = () => {
       </Box>
     );
   }
-
-  if (!insights || insights.length === 0) {
-    return (
-      <Paper sx={{ p: 3, textAlign: 'center' }}>
-        <Typography variant="body1" color="textSecondary">
-          No financial insights available yet. Add more transactions to get personalized insights.
-        </Typography>
-      </Paper>
-    );
-  }
-
-  // Group insights by type
-  const groupedInsights = insights.reduce((acc, insight) => {
-    if (!acc[insight.type]) {
-      acc[insight.type] = [];
-    }
-    acc[insight.type].push(insight);
-    return acc;
-  }, {});
 
   // Get icon and color based on insight type
   const getInsightProps = (type) => {
@@ -109,13 +103,15 @@ const FinancialInsights = () => {
         Financial Insights
       </Typography>
 
+      {partial && <Alert severity="warning">Some estimates could not be refreshed.</Alert>}
+      {!insights.length && <Alert severity="info">Add transactions to see personalized tips.</Alert>}
       {/* Phase 5 panels (estimates, labeled; actuals below unchanged). */}
       {forecast && <Paper sx={{ p: 3, mb: 3 }}>
         <Typography variant="h6" gutterBottom>Month-end forecast (estimate)</Typography>
         <Typography variant="body2">
           Forecast expenses {formatMoney(forecast.forecastExpenses)} ({forecast.forecastExpensesBasis}) ·
           forecast income {formatMoney(forecast.forecastIncome)} ({forecast.forecastIncomeBasis}) ·
-          forecast month-end balance {formatMoney(forecast.forecastMonthEndBalance)}
+          forecast cumulative income less expenses at month end {formatMoney(forecast.forecastMonthEndBalance)}
         </Typography>
         {forecast.insufficientData?.map(line => (
           <Alert key={line} severity="info" sx={{ mt: 1 }}>{line}</Alert>
@@ -123,12 +119,12 @@ const FinancialInsights = () => {
         <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
           {forecast.assumptions.join(' ')}
         </Typography>
-        {forecast.budgetExhaustion?.filter(b => b.willExceed).map(b => (
+        <RecordList rows={risks} label='budget risks' text={r => [r.category]} date={r => r.exhaustedOn} amount={r => r.projected}>{page => page.map(b => (
           <Typography key={b.budgetId} variant="body2" color="error">
             {b.category} budget projected {formatMoney(b.projected)} vs limit {formatMoney(b.effectiveLimit)}
             {b.exhaustedOn ? ` — pace exhausts it around ${b.exhaustedOn}` : ''}
           </Typography>
-        ))}
+        ))}</RecordList>
       </Paper>}
 
       {safe && <Paper sx={{ p: 3, mb: 3 }}>
@@ -138,6 +134,12 @@ const FinancialInsights = () => {
           Obligations {formatMoney(safe.obligationsTotal)} · Essential reserve {formatMoney(safe.essentialReserve)}
           {safe.overCommitted ? ' — upcoming commitments exceed available funds.' : ''}
         </Typography>
+        <Typography variant="caption">Includes active expense schedules, planned expenses and expected borrowed-loan repayments. Card settlements are separate. Check card dues in Accounts.</Typography>
+        <RecordList rows={safe.obligations} label="commitments" text={r => [r.title, r.kind]} group={r => r.kind} date={r => r.date} amount={r => r.amount}>
+          {page => page.map((r, i) => <div className="ledger-row" key={i}>
+            <span><strong>{r.title}</strong><small>{r.date} · {r.kind}</small></span><strong>{formatMoney(r.amount)}</strong>
+          </div>)}
+        </RecordList>
       </Paper>}
 
       {health && <Paper sx={{ p: 3, mb: 3 }}>
@@ -165,9 +167,14 @@ const FinancialInsights = () => {
 
       <Paper sx={{ p: 3, mb: 3 }}>
         <Typography variant="h6" gutterBottom>Affordability simulator (what-if only)</Typography>
-        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+          <TextField size="small" select label="Funding account" value={account} sx={{ minWidth: 175 }}
+            onChange={e => { setAccount(e.target.value); clearSimulation(); }}>
+            <MenuItem value="">All spending accounts</MenuItem>
+            {wallet?.accounts.filter(a => a.kind !== 'savings').map(a => <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}
+          </TextField>
           <TextField size="small" label="Hypothetical amount" type="number" value={simAmount}
-            onChange={e => setSimAmount(e.target.value)} inputProps={{ min: 0, step: '0.01' }} />
+            onChange={e => { setSimAmount(e.target.value); clearSimulation(); }} inputProps={{ min: 0, step: '0.01' }} />
           <Button variant="contained" onClick={runSimulator}>Simulate</Button>
         </Box>
         {simResult?.error && <Alert severity="error" sx={{ mt: 1 }}>{simResult.error}</Alert>}
@@ -180,14 +187,12 @@ const FinancialInsights = () => {
         )}
       </Paper>
 
-      <Grid container spacing={3}>
-        {Object.entries(groupedInsights).map(([type, typeInsights]) => (
-          <React.Fragment key={type}>
-            {typeInsights.map((insight, index) => {
+      <RecordList rows={insights} label='insights' text={r => [r.title, r.description]} group={r => getInsightProps(r.type).label}>{page => <Grid container spacing={3}>
+        {page.map((insight, index) => {
               const { icon, color, label } = getInsightProps(insight.type);
               
               return (
-                <Grid item xs={12} md={6} key={`${type}-${index}`}>
+                <Grid item xs={12} md={6} key={index}>
                   <Card>
                     <CardContent>
                       <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
@@ -211,9 +216,7 @@ const FinancialInsights = () => {
                 </Grid>
               );
             })}
-          </React.Fragment>
-        ))}
-      </Grid>
+      </Grid>}</RecordList>
     </Box>
   );
 };

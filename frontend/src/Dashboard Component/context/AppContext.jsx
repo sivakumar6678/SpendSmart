@@ -1,423 +1,100 @@
 import PropTypes from 'prop-types';
 import { useCallback, useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { apiService } from '../../services/api';
-
+import { subscribeToChanges } from '../../services/ledgerEvents';
 import AppContext from './dashboardContext';
 
-export const AppProvider = ({ children, features }) => {
-  const [userData, setUserData] = useState(null);
-  const [incomeData, setIncomeData] = useState(null);
-  const [expenseData, setExpenseData] = useState(null);
-  const [budgets, setBudgets] = useState([]);
-  const [savingGoals, setSavingGoals] = useState([]);
-  const [notifications, setNotifications] = useState([]);
-  const [achievements, setAchievements] = useState([]);
+const actions = {
+  addBudget: apiService.budget.add,
+  updateBudget: apiService.budget.update,
+  deleteBudget: apiService.budget.delete,
+  rolloverBudget: (id, amount) => apiService.budget.rollover(id, amount ? { amount: String(amount) } : {}),
+  addSavingGoal: apiService.savingGoal.add,
+  updateSavingGoal: apiService.savingGoal.update,
+  deleteSavingGoal: apiService.savingGoal.delete,
+  updateTransaction: apiService.expense.update,
+  deleteTransaction: apiService.expense.delete,
+  updateIncome: apiService.income.update,
+  deleteIncome: apiService.income.delete,
+};
+
+export const AppProvider = ({ children, features, owner }) => {
+  const { pathname } = useLocation();
+  const [revision, setRevision] = useState(0);
+  const refreshData = useCallback(() => setRevision(n => n + 1), []);
+  const [data, setData] = useState({});
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [insights, setInsights] = useState([]);
-  const [paymentMethodAnalysis, setPaymentMethodAnalysis] = useState(null);
-  const [budgetAnalysis, setBudgetAnalysis] = useState([]);
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [error, setError] = useState('');
+  const [alerts, setAlerts] = useState({ notifications: [], unread_count: 0 });
+  const [alertVersion, setAlertVersion] = useState(0);
+  const [alertError, setAlertError] = useState('');
+  const inbox = pathname.endsWith('/notifications');
 
-  // Fetch user data
-  const fetchUserData = useCallback(async () => {
-    try {
-      const data = await apiService.user.getData();
-      setUserData(data);
-    } catch (error) {
-      console.error('Error fetching user data:', error);
-      setError('Failed to load user data');
-    }
-  }, []);
+  useEffect(() => subscribeToChanges(owner, refreshData), [owner, refreshData]);
 
-  // Fetch income and expense data
-  const fetchFinancialData = useCallback(async () => {
-    try {
-      const [income, expense] = await Promise.all([
-        apiService.income.getAll(),
-        apiService.expense.getAll()
-      ]);
-      setIncomeData(income);
-      setExpenseData(expense);
-    } catch (error) {
-      console.error('Error fetching financial data:', error);
-      setError('Failed to load financial data');
-    }
-  }, []);
-
-  // Fetch budgets
-  const fetchBudgets = useCallback(async () => {
-    if (features.budgets === false) return;
-    
-    try {
-      const data = await apiService.budget.getAll();
-      setBudgets(data.budgets);
-    } catch (error) {
-      console.error('Error fetching budgets:', error);
-    }
-  }, [features.budgets]);
-
-  // Fetch saving goals
-  const fetchSavingGoals = useCallback(async () => {
-    if (features.goals === false) return;
-    
-    try {
-      const data = await apiService.savingGoal.getAll();
-      setSavingGoals(data.saving_goals);
-    } catch (error) {
-      console.error('Error fetching saving goals:', error);
-    }
-  }, [features.goals]);
-
-  // Fetch notifications
-  const fetchNotifications = useCallback(async () => {
-    try {
-      const data = await apiService.notification.getAll();
-      setNotifications(data.notifications);
-      
-      // Count unread notifications
-      const unread = data.unread_count;
-      setUnreadNotifications(unread);
-    } catch (error) {
-      console.error('Error fetching notifications:', error);
-    }
-  }, []);
-
-  // Fetch achievements
-  const fetchAchievements = useCallback(async () => {
-    if (features.achievements === false) return;
-    
-    try {
-      const data = await apiService.achievement.getAll();
-      setAchievements(data.achievements);
-    } catch (error) {
-      console.error('Error fetching achievements:', error);
-    }
-  }, [features.achievements]);
-
-  // Fetch financial insights
-  const fetchInsights = useCallback(async () => {
-    if (features.insights === false) return;
-    
-    try {
-      const data = await apiService.insight.getAll();
-      setInsights(data.insights);
-    } catch (error) {
-      console.error('Error fetching insights:', error);
-    }
-  }, [features.insights]);
-
-  // Fetch payment method analysis
-  const fetchPaymentMethodAnalysis = useCallback(async () => {
-    try {
-      const data = await apiService.insight.getPaymentMethodAnalysis();
-      setPaymentMethodAnalysis(data.payment_method_analysis);
-    } catch (error) {
-      console.error('Error fetching payment method analysis:', error);
-    }
-  }, []);
-
-  // Fetch budget analysis
-  const fetchBudgetAnalysis = useCallback(async () => {
-    if (features.budgets === false) return;
-    
-    try {
-      const data = await apiService.budget.getAnalysis();
-      setBudgetAnalysis(data.budget_analysis);
-    } catch (error) {
-      console.error('Error fetching budget analysis:', error);
-    }
-  }, [features.budgets]);
-
-  // Mark notifications as read
-  const markNotificationsAsRead = async (notificationIds = []) => {
-    try {
-      await apiService.notification.markAsRead(notificationIds);
-      
-      await fetchNotifications();
-    } catch (error) {
-      console.error('Error marking notifications as read:', error);
-      setError('Could not mark notifications as read. Try again.');
-    }
-  };
-
-  // Add a new budget
-  const addBudget = async (budgetData) => {
-    try {
-      const newBudget = await apiService.budget.add(budgetData);
-      setBudgets(prevBudgets => [...prevBudgets, newBudget]);
-      
-      // Refresh budget analysis
-      fetchBudgetAnalysis();
-      
-      return newBudget;
-    } catch (error) {
-      console.error('Error adding budget:', error);
-      throw error;
-    }
-  };
-
-  // Update a budget
-  const updateBudget = async (budgetId, budgetData) => {
-    try {
-      const updatedBudget = await apiService.budget.update(budgetId, budgetData);
-      setBudgets(prevBudgets => 
-        prevBudgets.map(budget => 
-          budget.id === budgetId ? updatedBudget : budget
-        )
-      );
-      
-      // Refresh budget analysis
-      fetchBudgetAnalysis();
-      
-      return updatedBudget;
-    } catch (error) {
-      console.error('Error updating budget:', error);
-      throw error;
-    }
-  };
-
-  // Checkpoint 3.2: carry unused budget into next month (explicit only)
-  const rolloverBudget = async (budgetId, amount) => {
-    try {
-      const target = await apiService.budget.rollover(budgetId, amount ? { amount: String(amount) } : {});
-      // Refresh both months: source shrinks, target grows/creates.
-      const data = await apiService.budget.getAll();
-      setBudgets(data.budgets);
-      fetchBudgetAnalysis();
-      return target;
-    } catch (error) {
-      console.error('Error rolling over budget:', error);
-      throw error;
-    }
-  };
-
-  // Delete a budget
-  const deleteBudget = async (budgetId) => {
-    try {
-      await apiService.budget.delete(budgetId);
-      setBudgets(prevBudgets => 
-        prevBudgets.filter(budget => budget.id !== budgetId)
-      );
-      
-      // Refresh budget analysis
-      fetchBudgetAnalysis();
-    } catch (error) {
-      console.error('Error deleting budget:', error);
-      throw error;
-    }
-  };
-
-  // Add a new saving goal
-  const addSavingGoal = async (goalData) => {
-    try {
-      const newGoal = await apiService.savingGoal.add(goalData);
-      setSavingGoals(prevGoals => [...prevGoals, newGoal]);
-      
-      return newGoal;
-    } catch (error) {
-      console.error('Error adding saving goal:', error);
-      throw error;
-    }
-  };
-
-  // Update a saving goal
-  const updateSavingGoal = async (goalId, goalData) => {
-    try {
-      const updatedGoal = await apiService.savingGoal.update(goalId, goalData);
-      setSavingGoals(prevGoals => 
-        prevGoals.map(goal => 
-          goal.id === goalId ? updatedGoal : goal
-        )
-      );
-      
-      return updatedGoal;
-    } catch (error) {
-      console.error('Error updating saving goal:', error);
-      throw error;
-    }
-  };
-
-  // Delete a saving goal
-  const deleteSavingGoal = async (goalId) => {
-    try {
-      await apiService.savingGoal.delete(goalId);
-      setSavingGoals(prevGoals => 
-        prevGoals.filter(goal => goal.id !== goalId)
-      );
-    } catch (error) {
-      console.error('Error deleting saving goal:', error);
-      throw error;
-    }
-  };
-
-  const refreshData = async () => {
-    setError(null);
-    await Promise.all([
-      fetchUserData(), fetchFinancialData(), fetchBudgets(), fetchSavingGoals(), fetchInsights(),
-      fetchPaymentMethodAnalysis(), fetchBudgetAnalysis(), fetchAchievements()
-    ]);
-    await fetchNotifications();
-  };
-
-  // Update a transaction
-  const updateTransaction = async (transactionId, transactionData) => {
-    try {
-      const updatedTransaction = await apiService.expense.update(transactionId, transactionData);
-      
-      await refreshData();
-      
-      return updatedTransaction;
-    } catch (error) {
-      console.error('Error updating transaction:', error);
-      throw error;
-    }
-  };
-
-  // Delete a transaction
-  const deleteTransaction = async (transactionId) => {
-    try {
-      await apiService.expense.delete(transactionId);
-      
-      await refreshData();
-    } catch (error) {
-      console.error('Error deleting transaction:', error);
-      throw error;
-    }
-  };
-
-  // Update an income
-  const updateIncome = async (incomeId, incomeData) => {
-    try {
-      const updatedIncome = await apiService.income.update(incomeId, incomeData);
-      
-      await refreshData();
-      
-      return updatedIncome;
-    } catch (error) {
-      console.error('Error updating income:', error);
-      throw error;
-    }
-  };
-
-  // Delete an income
-  const deleteIncome = async (incomeId) => {
-    try {
-      await apiService.income.delete(incomeId);
-      
-      await refreshData();
-    } catch (error) {
-      console.error('Error deleting income:', error);
-      throw error;
-    }
-  };
-
-  // Filter transactions
-  const filterTransactions = async (filters) => {
-    try {
-      const data = await apiService.expense.filter(filters);
-      return data.transactions;
-    } catch (error) {
-      console.error('Error filtering transactions:', error);
-      throw error;
-    }
-  };
-
-  // Filter incomes
-  const filterIncomes = async (filters) => {
-    try {
-      const data = await apiService.income.filter(filters);
-      return data.incomes;
-    } catch (error) {
-      console.error('Error filtering incomes:', error);
-      throw error;
-    }
-  };
-
-  // Load all data on initial render
+  // Publish one snapshot per refresh. Ignore older responses even when
+  // a second write finishes before the previous refresh returns.
   useEffect(() => {
-    const loadAllData = async () => {
-      setLoading(true);
-      try {
-        await Promise.all([
-          fetchUserData(),
-          fetchFinancialData(),
-          fetchBudgets(),
-          fetchSavingGoals(),
-          fetchAchievements(),
-          fetchInsights(),
-          fetchPaymentMethodAnalysis(),
-          fetchBudgetAnalysis()
-        ]);
-        await fetchNotifications();
-      } catch (error) {
-        console.error('Error loading data:', error);
-        setError('Failed to load data');
-      } finally {
-        setLoading(false);
-      }
+    let active = true;
+    const requests = {
+      userData: apiService.user.getData(),
+      wallet: apiService.get('/accounts'),
+      ...(features.budgets && { budgets: apiService.budget.getAll().then(r => r.budgets),
+        budgetAnalysis: apiService.budget.getAnalysis().then(r => r.budget_analysis) }),
+      ...(features.goals && { savingGoals: apiService.savingGoal.getAll().then(r => r.saving_goals) }),
+      ...(features.insights && { insights: apiService.insight.getAll().then(r => r.insights) }),
+      ...(features.achievements && { achievements: apiService.achievement.getAll().then(r => r.achievements) }),
     };
-    
-    loadAllData();
-  }, [fetchUserData, fetchFinancialData, fetchBudgets, fetchSavingGoals, fetchNotifications, fetchAchievements, fetchInsights, fetchPaymentMethodAnalysis, fetchBudgetAnalysis]);
+    Promise.allSettled(Object.values(requests)).then(results => {
+      if (!active) return;
+      const snapshot = {};
+      const failed = [];
+      Object.keys(requests).forEach((key, index) => {
+        const result = results[index];
+        if (result.status === 'fulfilled') snapshot[key] = result.value;
+        else failed.push(key);
+      });
+      setData(old => ({ ...old, ...snapshot }));
+      setError(failed.length ? 'Some figures may be out of date. Refresh failed for ' + failed.join(', ') + '.' : '');
+      setLoading(false);
+      setAlertVersion(n => n + 1);
+    });
+    return () => { active = false; };
+  }, [features, revision]);
 
-  // Refresh notifications every minute
   useEffect(() => {
-    const interval = setInterval(() => {
-      fetchNotifications();
-    }, 60000);
-    
-    return () => clearInterval(interval);
-  }, [fetchNotifications]);
+    let active = true;
+    const load = async () => {
+      try {
+        const result = inbox ? await apiService.collection('/notifications', 'notifications')
+          : await apiService.get('/notifications?limit=1');
+        if (active) { setAlerts(result); setAlertError(''); }
+      } catch (err) { if (active) setAlertError(err.message); }
+    };
+    load();
+    const timer = setInterval(load, 60000);
+    return () => { active = false; clearInterval(timer); };
+  }, [inbox, alertVersion]);
+
+  const markNotificationsAsRead = async ids => {
+    try {
+      await apiService.notification.markAsRead(ids);
+      setAlertVersion(n => n + 1);
+    } catch (err) { setAlertError(err.message); }
+  };
 
   const value = {
-    userData,
-    incomeData,
-    expenseData,
-    budgets,
-    savingGoals,
-    notifications,
-    achievements,
-    insights,
-    paymentMethodAnalysis,
-    budgetAnalysis,
-    unreadNotifications,
-    loading,
-    error,
-    refreshData,
-    fetchUserData,
-    fetchFinancialData,
-    fetchBudgets,
-    fetchSavingGoals,
-    fetchNotifications,
-    fetchAchievements,
-    fetchInsights,
-    fetchPaymentMethodAnalysis,
-    fetchBudgetAnalysis,
+    userData: null, wallet: null, budgets: [], savingGoals: [], insights: [], achievements: [],
+    ...data, ...actions, owner, loading, error: error || alertError, refreshData, revision,
+    notifications: alerts.notifications, unreadNotifications: alerts.unread_count,
     markNotificationsAsRead,
-    addBudget,
-    updateBudget,
-    deleteBudget,
-    rolloverBudget,
-    addSavingGoal,
-    updateSavingGoal,
-    deleteSavingGoal,
-    updateTransaction,
-    deleteTransaction,
-    updateIncome,
-    deleteIncome,
-    filterTransactions,
-    filterIncomes
   };
-
-  return (
-    <AppContext.Provider value={value}>
-      {children}
-    </AppContext.Provider>
-  );
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };
 
 AppProvider.propTypes = {
   children: PropTypes.node.isRequired,
+  owner: PropTypes.string.isRequired,
   features: PropTypes.object.isRequired,
 };

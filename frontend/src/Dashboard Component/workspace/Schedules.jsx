@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import RecordList from './RecordList';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, Switch, TextField } from '@mui/material';
 import { apiService } from '../../services/api';
 import { useAppContext } from '../context/dashboardContext';
@@ -8,9 +9,7 @@ import LoadingIndicator from '../components/common/LoadingIndicator';
 import EmptyState from '../components/common/EmptyState';
 
 export default function Schedules() {
-  const { refreshData } = useAppContext();
-  const refreshRef = useRef(refreshData);
-  refreshRef.current = refreshData;
+  const { revision } = useAppContext();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState(null);
@@ -19,13 +18,19 @@ export default function Schedules() {
   const [subscriptionsOnly, setSubscriptionsOnly] = useState(false);
   const load = useCallback(async () => {
     try {
-      const result = await apiService.post('/schedules/process-due', {});
+      await apiService.post('/schedules/process-due', {});
       setData(await apiService.get('/schedules'));
-      if (result.processed) await refreshRef.current();
     }
     catch (error) { setError(error.message); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!revision) return;
+    let active = true;
+    apiService.get('/schedules').then(result => { if (active) setData(result); })
+      .catch(err => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [revision]);
   const save = async event => {
     event.preventDefault();
     setPending(true);
@@ -49,7 +54,6 @@ export default function Schedules() {
         await apiService.handleResponse(response);
       } else {
         await apiService.post(`/schedules/${item.id}/occurrences`, { action, dueDate: item.nextDue });
-        await refreshData();
       }
       setConfirm(null);
       await load();
@@ -57,6 +61,7 @@ export default function Schedules() {
     finally { setPending(false); }
   };
   const change = event => setForm(old => ({ ...old, [event.target.name]: event.target.value }));
+  const visible = data?.schedules.filter(item => !subscriptionsOnly || item.isSubscription) ?? [];
   return <>
     <header className="ledger-heading"><div><h1>Recurring entries</h1><p>Review due bills and income, then record or skip each occurrence.</p></div>
       <Button variant="contained" onClick={() => { setError(''); setForm({ title: '', kind: 'expense', label: '', amount: '', paymentMethod: 'Cash', accountId: '', frequency: 'monthly', nextDue: localDate(), mode: 'confirm', isSubscription: false }); }}>Add schedule</Button>
@@ -73,7 +78,7 @@ export default function Schedules() {
       </Alert>}
       <section className="ledger-panel">
       {!data.schedules.length && <EmptyState message="No schedules yet. Add rent, a subscription, or recurring income." />}
-      {data.schedules.filter(item => !subscriptionsOnly || item.isSubscription).map(item => <div className="ledger-row" key={item.id}>
+      <RecordList rows={visible} label='schedules' text={s => [s.title, s.label, s.frequency, s.paymentMethod, s.mode, s.kind]} group={s => !s.active ? 'Paused' : s.nextDue <= data.today ? 'Due' : 'Upcoming'} date={s => s.nextDue} amount={s => s.amount}>{page => page.map(item => <div className="ledger-row" key={item.id}>
         <span className={`ledger-row-icon ${item.kind}`}>{item.kind === 'income' ? '+' : '−'}</span>
         <span><strong>{item.title}</strong><small>{item.frequency} · {item.nextDue} · {item.mode === 'automatic' ? 'Automatic' : item.mode === 'reminder' ? 'Reminder' : 'Confirm first'} · {item.isSubscription ? 'Subscription · ' : ''}{item.active ? (item.nextDue <= data.today ? 'Due' : 'Upcoming') : 'Paused'}</small><small>{item.label} · {item.paymentMethod}</small></span>
         <strong>{money.format(item.amount)}</strong>
@@ -84,8 +89,8 @@ export default function Schedules() {
           </>}
           <Button disabled={pending} onClick={() => { setError(''); setConfirm({ item, action: item.active ? 'pause' : 'resume' }); }}>{item.active ? 'Pause' : 'Resume'}</Button>
         </div>
-      </div>)}
-      {subscriptionsOnly && data.schedules.some(item => item.isSubscription) && !data.schedules.filter(item => item.isSubscription).length && <EmptyState message="No subscriptions yet." />}
+      </div>)}</RecordList>
+      {subscriptionsOnly && data.schedules.length > 0 && !visible.length && <EmptyState message="No subscriptions yet." />}
       </section>
     </>}
     <Dialog open={Boolean(form)} onClose={() => !pending && setForm(null)} fullWidth maxWidth="sm">

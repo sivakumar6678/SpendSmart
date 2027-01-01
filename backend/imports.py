@@ -20,7 +20,7 @@ from accounts import PocketCapacityError, assert_pocket_capacity
 from entry_changes import record_change, snapshot
 from extensions import db
 from models import Account, Income, Transaction, User
-from money import finite_amount, positive_amount
+from money import positive_amount
 
 imports_bp = Blueprint('imports', __name__)
 MAX_ROWS = 5000
@@ -36,6 +36,8 @@ def _parse_csv(raw_bytes):
     if reader.fieldnames is None:
         return None, 'CSV has no header row'
     headers = {(h or '').strip().lower() for h in reader.fieldnames}
+    if len(headers) != len(reader.fieldnames) or '' in headers:
+        return None, 'CSV headers must be unique and nonempty'
     if not REQUIRED_COLUMNS.issubset(headers):
         return None, (f'CSV needs columns: {", ".join(sorted(REQUIRED_COLUMNS))} '
                      '(category holds source for income rows)')
@@ -45,6 +47,8 @@ def _parse_csv(raw_bytes):
             return None, f'CSV exceeds the {MAX_ROWS} row limit'
         row = {(k or '').strip().lower(): (v.strip() if isinstance(v, str) else v)
                for k, v in raw.items()}
+        if None in raw:
+            return None, f'CSV line {index} has more values than headers'
         if not any(row.values()):
             continue  # blank lines skipped, not errors
         rows.append((index, row))
@@ -54,23 +58,38 @@ def _parse_csv(raw_bytes):
 def _validate_row(user_id, accounts_by_name, line, row):
     """Returns (normalized_dict | None, error | None)."""
     try:
+        for key in ('kind', 'date', 'category', 'source', 'payment_method',
+                    'paymentMethod', 'notes', 'account_name', 'account'):
+            if row.get(key) is not None and not isinstance(row[key], str):
+                return None, f'{key} must be text'
         kind = (row.get('kind') or '').lower()
         if kind not in ('expense', 'income'):
             return None, 'kind must be expense or income'
         entry_date = date.fromisoformat(row.get('date') or '')
         category = (row.get('category') or row.get('source') or '').strip()
-        if not category:
-            return None, 'category is required'
+        if not category or len(category) > 100:
+            return None, 'category is required (maximum 100 characters)'
         amount = positive_amount(row.get('amount'))
         payment_method = (row.get('payment_method') or row.get('paymentMethod')
                           or ('Cash' if kind == 'expense' else 'Bank Transfer')).strip()
         notes = (row.get('notes') or '').strip() or None
+        if not payment_method or len(payment_method) > 50:
+            return None, 'payment method is required (maximum 50 characters)'
+        if notes and len(notes) > 255:
+            return None, 'notes must be at most 255 characters'
         account_id = None
+        if row.get('accountId') is not None:
+            account_id = row['accountId']
+            if type(account_id) is not int or account_id not in accounts_by_name.values():
+                return None, 'Unknown account'
         account_name = (row.get('account_name') or row.get('account') or '').strip()
         if account_name:
-            account_id = accounts_by_name.get(account_name.lower())
-            if account_id is None:
+            named_id = accounts_by_name.get(account_name.lower())
+            if named_id is None:
                 return None, f'Unknown account: {account_name}'
+            if account_id is not None and account_id != named_id:
+                return None, 'Account name and accountId do not match'
+            account_id = named_id
         return dict(line=line, kind=kind, date=entry_date.isoformat(), category=category,
                     amount=str(amount), paymentMethod=payment_method,
                     notes=notes, accountId=account_id), None
@@ -84,9 +103,12 @@ def _is_duplicate(user_id, normalized):
     query = model.query.filter_by(
         user_id=user_id, date=date.fromisoformat(normalized['date']),
         amount=Decimal(normalized['amount']),
-        **{label.key: normalized['category']})
-    if normalized.get('notes') is not None:
-        query = query.filter(model.notes == normalized['notes'])
+        account_id=normalized['accountId'],
+        payment_method=normalized['paymentMethod'],
+        **{label.key: normalized['category']}).filter(
+            db.func.coalesce(model.notes, '') == (normalized['notes'] or ''))
+    if model is Transaction:
+        query = query.filter(Transaction.refund_of.is_(None), Transaction.card_id.is_(None))
     return query.first() is not None
 
 
@@ -101,7 +123,8 @@ def _preview_rows(user_id, rows):
             results.append(dict(line=line, status='error', error=error))
             continue
         key = (normalized['kind'], normalized['date'], normalized['amount'],
-               normalized['category'].lower(), normalized.get('notes') or '')
+               normalized['category'], normalized.get('notes'),
+               normalized['accountId'], normalized['paymentMethod'])
         if key in seen_keys or _is_duplicate(user_id, normalized):
             results.append(dict(line=line, status='duplicate', row=normalized))
         else:
@@ -140,10 +163,10 @@ def confirm_import():
         return jsonify(error='Expected {rows: [...]} from the preview'), 400
     if len(data['rows']) > MAX_ROWS:
         return jsonify(error=f'At most {MAX_ROWS} rows per import'), 400
-    accounts_by_name = {a.name.lower(): a.id for a in
-                        Account.query.filter_by(user_id=user_id).all()}
     try:
         User.query.filter_by(id=user_id).with_for_update().first()
+        accounts_by_name = {a.name.lower(): a.id for a in
+                            Account.query.filter_by(user_id=user_id).all()}
         inserted = {'expense': 0, 'income': 0}
         skipped_duplicates = 0
         errors = []
@@ -184,6 +207,9 @@ def confirm_import():
                 record_change(user_id, 'income', entry.id, 'create', None,
                               snapshot(entry, 'income'))
             inserted[normalized['kind']] += 1
+        if errors:
+            db.session.rollback()
+            return jsonify(error='Import aborted; nothing was written', errors=errors), 400
         db.session.commit()
     except PocketCapacityError as error:
         db.session.rollback()

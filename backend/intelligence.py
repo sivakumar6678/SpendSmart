@@ -22,11 +22,12 @@ from decimal import Decimal
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from accounts import _account_balances, _card_totals, _loan_totals, _reserved_for
+from accounts import account_snapshot, available_funds, _card_totals, _loan_totals
 from extensions import db
 from models import (Budget, CreditCard, Income, Loan, LoanRepayment,
                     PlannedExpense, Schedule, Transaction)
 from money import ZERO_MONEY
+from schedules import due_dates
 from routes import (ESSENTIAL_CATEGORIES, _budget_window, _get_budget_spent,
                     _scalar_sum, expense_amount, loan_interest_in_window)
 
@@ -187,7 +188,8 @@ def forecast():
         exhausted_on = None
         if rate > 0 and effective > spent:
             days_left = int((effective - spent) / rate)
-            exhausted_on = (today + timedelta(days=days_left)).isoformat()
+            if days_left < (b_end - today).days:
+                exhausted_on = (today + timedelta(days=days_left)).isoformat()
         exhaustions.append(dict(
             budgetId=budget.id, category=budget.category or 'Total',
             effectiveLimit=effective, spent=spent, projected=projected,
@@ -213,6 +215,25 @@ def forecast():
         ])
 
 
+def _obligations(user_id, today, horizon_end):
+    obligations = []
+    for item in Schedule.query.filter_by(user_id=user_id, active=True, kind='expense').all():
+        for cursor in due_dates(item, today, horizon_end):
+            obligations.append(dict(kind='schedule', title=item.title,
+                                    date=cursor.isoformat(), amount=item.amount))
+    for plan in PlannedExpense.query.filter_by(user_id=user_id, status='planned').all():
+        if today <= plan.planned_date <= horizon_end:
+            obligations.append(dict(kind='planned', title=plan.title,
+                                    date=plan.planned_date.isoformat(), amount=plan.amount))
+    for loan in Loan.query.filter_by(user_id=user_id, direction='borrowed').all():
+        if (loan.next_due and today <= loan.next_due <= horizon_end and loan.expected_emi
+                and _loan_totals(user_id, loan)[0] < loan.principal_amount):
+            obligations.append(dict(kind='loan_emi', title=loan.name,
+                                    date=loan.next_due.isoformat(), amount=loan.expected_emi))
+    obligations.sort(key=lambda o: o['date'])
+    return obligations
+
+
 @intelligence_bp.get('/intelligence/safe-to-spend')
 @jwt_required()
 def safe_to_spend():
@@ -234,39 +255,8 @@ def safe_to_spend():
         return jsonify(error='Horizon must be 1..366 days'), 400
     horizon_end = today + timedelta(days=horizon_days)
 
-    balances = _account_balances(user_id, today)
-    from models import Account
-    available = ZERO_MONEY
-    for account in Account.query.filter_by(user_id=user_id).all():
-        if account.kind == 'savings':
-            continue
-        reserved = _reserved_for(user_id, account.id)
-        available += max(balances.get(account.id, ZERO_MONEY) - reserved, ZERO_MONEY) \
-            if balances.get(account.id, ZERO_MONEY) - reserved > 0 else ZERO_MONEY
-
-    obligations = []
-    for item in Schedule.query.filter_by(user_id=user_id, active=True, kind='expense').all():
-        cursor = item.next_due
-        guard = 0
-        while cursor <= horizon_end and guard < 64:
-            if cursor >= today:
-                obligations.append(dict(kind='schedule', title=item.title,
-                                        date=cursor.isoformat(), amount=item.amount))
-            try:
-                from schedules import next_date
-                cursor = next_date(cursor, item.frequency, item.anchor_date)
-            except (OverflowError, ValueError):
-                break
-            guard += 1
-    for plan in PlannedExpense.query.filter_by(user_id=user_id, status='planned').all():
-        if today <= plan.planned_date <= horizon_end:
-            obligations.append(dict(kind='planned', title=plan.title,
-                                    date=plan.planned_date.isoformat(), amount=plan.amount))
-    for loan in Loan.query.filter_by(user_id=user_id, direction='borrowed').all():
-        if loan.next_due and today <= loan.next_due <= horizon_end and loan.expected_emi:
-            obligations.append(dict(kind='loan_emi', title=loan.name,
-                                    date=loan.next_due.isoformat(), amount=loan.expected_emi))
-    obligations.sort(key=lambda o: o['date'])
+    available = available_funds(account_snapshot(user_id, today))
+    obligations = _obligations(user_id, today, horizon_end)
     obligations_total = sum((o['amount'] for o in obligations), ZERO_MONEY)
 
     start, end = _month_window(today.year, today.month)
@@ -359,36 +349,14 @@ def health_score():
                         detail=f'Card utilization up to {card_util * 100:.1f}% of limit; borrowed principal {loan_principal} against trailing income.'))
 
     # Coverage (20): available vs next-30-day obligations.
-    balances = _account_balances(user_id, today)
-    available = ZERO_MONEY
-    from models import Account
-    for account in Account.query.filter_by(user_id=user_id).all():
-        if account.kind == 'savings':
-            continue
-        available += max(balances.get(account.id, ZERO_MONEY)
-                         - _reserved_for(user_id, account.id), ZERO_MONEY)
-    horizon_end = today + timedelta(days=30)
-    obligations = ZERO_MONEY
-    for item in Schedule.query.filter_by(user_id=user_id, active=True, kind='expense').all():
-        cursor = item.next_due
-        guard = 0
-        while cursor <= horizon_end and guard < 8:
-            if cursor >= today:
-                obligations += item.amount
-            try:
-                from schedules import next_date
-                cursor = next_date(cursor, item.frequency, item.anchor_date)
-            except (OverflowError, ValueError):
-                break
-            guard += 1
-    for plan in PlannedExpense.query.filter_by(user_id=user_id, status='planned').all():
-        if today <= plan.planned_date <= horizon_end:
-            obligations += plan.amount
+    available = available_funds(account_snapshot(user_id, today))
+    upcoming = _obligations(user_id, today, today + timedelta(days=30))
+    obligations = sum((item['amount'] for item in upcoming), ZERO_MONEY)
     if obligations <= 0:
         coverage_points = Decimal('20')
         coverage_detail = 'No obligations due in the next 30 days.'
     else:
-        ratio = available / obligations
+        ratio = max(available, ZERO_MONEY) / obligations
         coverage_points = (min(ratio, Decimal('1')) * Decimal('20')).quantize(Decimal('0.1'))
         coverage_detail = f'Available covers {ratio * 100:.0f}% of obligations due in 30 days.'
     factors.append(dict(name='coverage', points=float(coverage_points), maxPoints=20,
@@ -426,18 +394,15 @@ def simulate_affordability():
         return jsonify(error=str(error)), 400
 
     today = date.today()
-    balances = _account_balances(user_id, today)
-    if account_id is not None:
-        current = balances.get(account_id, ZERO_MONEY)
-        after = current - amount
+    accounts = account_snapshot(user_id, today)
+    if account_id is None:
+        current = available_funds(accounts)
     else:
-        from models import Account
-        current = ZERO_MONEY
-        for account in Account.query.filter_by(user_id=user_id).all():
-            if account.kind != 'savings':
-                current += max(balances.get(account.id, ZERO_MONEY)
-                               - _reserved_for(user_id, account.id), ZERO_MONEY)
-        after = current - amount
+        account = next((row for row in accounts if row['id'] == account_id), None)
+        if account is None:
+            return jsonify(error='Choose an account you own'), 400
+        current = account['availableAccountBalance']
+    after = current - amount
     start, end = _month_window(today.year, today.month)
     spent_mtd = _expenses_in(user_id, start, today + timedelta(days=1))
     return jsonify(

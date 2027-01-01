@@ -65,7 +65,8 @@ a.ledger-row:hover { background: #FAF8F2; }
 .ledger-category-chart { height: 210px; min-width: 0; }
 .ledger-chart-values { display: grid; gap: 6px; margin: 14px 0 0; padding: 0; list-style: none; }
 .ledger-chart-values li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid #ecf0ea; }
-.ledger-chart-values li > span { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.ledger-chart-values li > a { min-width: 0; }
+.ledger-chart-values li > a > span { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .ledger-chart-values li > strong { white-space: nowrap; }
 .ledger-chart-values i { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
 
@@ -154,3 +155,35 @@ a.ledger-row:hover { background: #FAF8F2; }
   .ledger-row { flex-wrap: wrap; }
   .ledger-row > .ledger-controls { flex-basis: 100%; justify-content: flex-end; }
 }
+
+.record-tools, .record-pages {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+}
+.record-tools > .MuiFormControl-root { flex: 1 1 128px; min-width: 0; max-width: 240px; }
+.record-tools > .MuiFormControl-root:first-child { flex-basis: 200px; max-width: 360px; }
+.record-tools input[type=date] { min-width: 0; }
+.record-pages { font-size: .82rem; margin: 12px 0; color: #584e63; }
+.record-pages select { background: transparent; color: inherit; border-radius: 6px; padding: 6px; border: 1px solid #c3bdca; }
+.record-pages span:first-child { margin-right: auto; }
+.record-table { max-width: 100%; overflow-x: auto; }
+.ledger-panel:has(.record-tools) { min-width: 0; }
+@media (max-width: 600px) {
+  .record-tools > .MuiFormControl-root:first-child { flex-basis: 100%; max-width: none; }
+  .record-pages { gap: 6px; }
+}
+
+.tutorial-example { margin-bottom: 1rem; }
+.tutorial-example dl { display: flex; flex-wrap: wrap; gap: 1rem 3rem; }
+.tutorial-example dd { margin: .25rem 0; font-size: 1.4rem; font-weight: 700; }
+.tutorial-lesson { padding: 1rem 0; border-top: 1px solid #8899aa44; }
+.tutorial-lesson h3 { margin: .25rem 0; }
+.tutorial-lesson p, .tutorial-example p { max-width: 76ch; line-height: 1.6; margin: .5rem 0; }
+
+.ledger-metrics h2 a, .ledger-breakdown a, .ledger-chart-values a, .report-link {
+  color: inherit; text-underline-offset: .2em; text-decoration-thickness: 1px;
+}
+.report-link { display: block; font-size: .8rem; }

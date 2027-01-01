@@ -1,3 +1,4 @@
+import RecordList from '../../workspace/RecordList';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
@@ -32,7 +33,7 @@ import SavingGoalForm from './SavingGoalForm';
 import DeleteConfirmDialog from '../common/DeleteConfirmDialog';
 
 const SavingGoalList = () => {
-  const { savingGoals, deleteSavingGoal } = useAppContext();
+  const { savingGoals, deleteSavingGoal, revision } = useAppContext();
   // AUDIT-R3: goal amounts are savings — masked until explicitly
   // revealed this visit (same per-visit rule as Accounts/History).
   const { showSavings, setShowSavings } = useSavingsVisibility();
@@ -53,7 +54,7 @@ const SavingGoalList = () => {
       setCoverageError(coverageLoadError.message);
     }
   }, []);
-  useEffect(() => { loadCoverage(targetMonths); }, [loadCoverage, targetMonths]);
+  useEffect(() => { loadCoverage(targetMonths); }, [loadCoverage, targetMonths, revision]);
 
   const handleEdit = (goal) => {
     setSelectedGoal(goal);
@@ -148,7 +149,7 @@ const SavingGoalList = () => {
               {amount(coverage.goalCurrent)} in emergency goals · {amount(coverage.savingsAccountBalances)} in savings accounts · {amount(coverage.pocketReservedOnSavings)} pocket reserves
             </Typography></Box>
           <Box><Typography variant="body2" color="text.secondary">Coverage / gap</Typography>
-            <Typography variant="h6">{coverage.monthsCovered} months · gap {formatMoney(coverage.gapAmount)}</Typography></Box>
+            <Typography variant="h6">{showSavings ? coverage.monthsCovered : SAVINGS_MASK} months · gap {amount(coverage.gapAmount)}</Typography></Box>
         </Box>}
       </Paper>
 
@@ -168,8 +169,8 @@ const SavingGoalList = () => {
           </Button>
         </Paper>
       ) : (
-        <Grid container spacing={3}>
-          {savingGoals.map((goal) => {
+        <RecordList rows={savingGoals} label='goals' text={g => [g.title, g.kind, g.priority]} group={g => g.completed ? 'Completed' : 'In progress'} date={g => g.target_date} amount={showSavings ? g => g.current_amount : undefined}>{page => <Grid container spacing={3}>
+          {page.map((goal) => {
             const progressPercentage = moneyValue(goal.target_amount) > 0 ? (moneyValue(goal.current_amount) / moneyValue(goal.target_amount)) * 100 : 0;
             const daysRemaining = calculateDaysRemaining(goal.target_date);
             
@@ -300,7 +301,7 @@ const SavingGoalList = () => {
               </Grid>
             );
           })}
-        </Grid>
+        </Grid>}</RecordList>
       )}
 
       {/* Saving Goal Form Dialog */}

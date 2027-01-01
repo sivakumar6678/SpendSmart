@@ -16,13 +16,13 @@ from datetime import date
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from accounts import PocketCapacityError, assert_pocket_capacity, owned_account_id
+from accounts import _loan_totals, PocketCapacityError, assert_pocket_capacity, owned_account_id
 from entry_changes import record_change, snapshot
 from extensions import db
 from models import (Account, CreditCard, Income, Loan, PlannedExpense,
                     SavingGoal, Schedule, Transaction, User)
 from money import ZERO_MONEY, positive_amount
-from schedules import AUTOMATIC_CATCHUP_LIMIT, next_date
+from schedules import due_dates
 
 planning_bp = Blueprint('planning', __name__)
 
@@ -228,26 +228,18 @@ def financial_calendar():
     # Recurring schedules: expand occurrences read-only over this month
     # (advance a cursor; never mutate next_due or create entries here).
     for item in Schedule.query.filter_by(user_id=user_id, active=True).all():
-        cursor = item.next_due
-        guard = 0
         done = materialized.get(item.id, set())
-        while cursor < end and guard < AUTOMATIC_CATCHUP_LIMIT * 4:
+        for cursor in due_dates(item, start, date(year, month, monthrange(year, month)[1])):
             if cursor not in done:
                 add(cursor, item.kind, item.title, item.amount, item.id,
                     'in' if item.kind == 'income' else 'out')
-            try:
-                cursor = next_date(cursor, item.frequency, item.anchor_date)
-            except (OverflowError, ValueError):
-                break
-            guard += 1
-        if cursor < end and guard >= AUTOMATIC_CATCHUP_LIMIT * 4:
-            truncated = True
 
     # Loans: next EMI/due date within the month (borrowed = outflow,
     # lent = inflow; principal repayment vs receipt stays out of totals
     # beyond the expected EMI amount shown).
     for loan in Loan.query.filter_by(user_id=user_id).all():
-        if loan.next_due:
+        if (loan.next_due and start <= loan.next_due < end
+                and _loan_totals(user_id, loan)[0] < loan.principal_amount):
             add(loan.next_due, 'loan', loan.name, loan.expected_emi, loan.id,
                 'out' if loan.direction == 'borrowed' else 'in')
 

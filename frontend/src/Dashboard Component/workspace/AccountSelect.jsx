@@ -1,18 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useAppContext } from '../context/dashboardContext';
 import PropTypes from 'prop-types';
 import { Link } from 'react-router-dom';
 import { MenuItem, TextField } from '@mui/material';
-import { apiService } from '../../services/api';
 
 export default function AccountSelect({ value, onChange }) {
-  const [accounts, setAccounts] = useState([]);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let active = true;
-    apiService.get('/accounts').then(data => { if (active) setAccounts(data.accounts); })
-      .catch(error => { if (active) setError(error.message); });
-    return () => { active = false; };
-  }, []);
+  const { wallet, loading } = useAppContext();
+  const accounts = wallet?.accounts ?? [];
+  const error = !wallet && !loading ? 'Could not load accounts.' : '';
   return <TextField select fullWidth label="Bank / account" name="accountId" value={value ?? ''} onChange={onChange}
     disabled={Boolean(error)} helperText={error || <Link to="/dashboard/accounts">Manage banks & accounts (optional)</Link>}>
     <MenuItem value="">Unassigned</MenuItem>

@@ -1,3 +1,4 @@
+import { useAppContext } from '../context/dashboardContext';
 import { useCallback, useEffect, useState } from 'react';
 import { apiService } from '../../services/api';
 
@@ -5,12 +6,13 @@ import { apiService } from '../../services/api';
 // to the predefined free-text lists when the API is unreachable so
 // forms never break.
 export function useTaxonomy(kind) {
+  const { revision } = useAppContext();
   const [categories, setCategories] = useState([]);
   const [tags, setTags] = useState([]);
   const load = useCallback(async () => {
     try {
       const [catData, tagData] = await Promise.all([
-        apiService.get(`/categories${kind ? `?kind=${kind}` : ''}`),
+        apiService.collection(`/categories${kind ? `?kind=${kind}` : ''}`, 'categories'),
         apiService.get('/tags'),
       ]);
       setCategories(catData.categories || []);
@@ -20,7 +22,7 @@ export function useTaxonomy(kind) {
       setTags([]);
     }
   }, [kind]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, revision]);
 
   const topLevel = categories.filter(c => c.parentId === null);
   const subcategoriesOf = parentName => {

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useAppContext } from '../context/dashboardContext';
+import { useEffect, useState } from 'react';
 import { Alert, Button, MenuItem, TextField } from '@mui/material';
 import { Adjust, ArrowDownward, ArrowUpward, Replay, Search, SwapHoriz, Undo, VisibilityOff } from '@mui/icons-material';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiService } from '../../services/api';
+import { toMinorUnits } from './money';
 import { money } from './ledger';
 import { SAVINGS_MASK, useSavingsVisibility } from './useSavingsVisibility';
 import LoadingIndicator from '../components/common/LoadingIndicator';
@@ -11,7 +13,7 @@ import EmptyState from '../components/common/EmptyState';
 const types = {
   income: { label: 'Income', Icon: ArrowDownward, route: 'income', sign: '+' },
   expense: { label: 'Expense', Icon: ArrowUpward, route: 'expenses', sign: '−' },
-  refund: { label: 'Refund', Icon: Replay, route: 'expenses', sign: '' },
+  refund: { label: 'Refund', Icon: Replay, route: 'expenses', sign: '+' },
   transfer: { label: 'Transfer', Icon: SwapHoriz, sign: '' },
   adjustment: { label: 'Adjustment', Icon: Adjust, sign: '' },
   interest_paid: { label: 'Interest paid', Icon: ArrowUpward, sign: '−' },
@@ -19,26 +21,28 @@ const types = {
 };
 
 export default function History() {
+  const { revision, wallet, owner } = useAppContext();
   // AUDIT-R3: savings-linked rows masked until explicitly revealed
   // this visit (same per-visit rule as Accounts).
   const { showSavings, setShowSavings, masked } = useSavingsVisibility();
   const [params, setParams] = useSearchParams();
   const key = params.toString();
   const [result, setResult] = useState(null);
-  const page = Math.max(1, Number(params.get('page')) || 1);
+
   useEffect(() => {
     let active = true;
     apiService.get(`/history?${key}`).then(data => { if (active) setResult({ key, data }); })
       .catch(error => { if (active) setResult({ key, error: error.message }); });
     return () => { active = false; };
-  }, [key]);
+  }, [key, revision]);
   const data = result?.key === key ? result.data : null;
+  const page = data?.page ?? 1;
   const error = result?.key === key ? result.error : null;
 
   const search = event => {
     event.preventDefault();
     const filters = new URLSearchParams(new FormData(event.currentTarget));
-    for (const field of ['q', 'type', 'start', 'end', 'tag']) {
+    for (const field of ['q', 'type', 'start', 'end', 'tag', 'accountId', 'method', 'label']) {
       if (!filters.get(field)?.trim()) filters.delete(field);
     }
     setParams(filters);
@@ -57,28 +61,27 @@ export default function History() {
   const [undoBusy, setUndoBusy] = useState(0);
   const [changePage, setChangePage] = useState(1);
   const [changeKind, setChangeKind] = useState('');
+  const hiddenKey = 'spendsmart-hidden-change-ids-' + owner;
   const [hiddenChanges, setHiddenChanges] = useState(() => {
-    try { return new Set(JSON.parse(localStorage.getItem('spendsmart-hidden-change-ids') || '[]').map(Number)); }
+    try { return new Set(JSON.parse(localStorage.getItem(hiddenKey) || '[]').map(Number)); }
     catch { return new Set(); }
   });
-  const loadChanges = useCallback(async () => {
-    try {
-      const kind = changeKind ? `&kind=${encodeURIComponent(changeKind)}` : '';
-      const feed = await apiService.get(`/entry-changes?page=${changePage}${kind}`);
-      setChanges(feed);
-      setChangeError('');
-    } catch (loadError) {
-      setChangeError(loadError.message);
-    }
-  }, [changePage, changeKind]);
-  useEffect(() => { loadChanges(); }, [loadChanges]);
+  useEffect(() => {
+    let active = true;
+    const kind = changeKind ? '&kind=' + encodeURIComponent(changeKind) : '';
+    setChanges(null);
+    setChangeError('');
+    apiService.get('/entry-changes?page=' + changePage + kind)
+      .then(feed => { if (active) setChanges(feed); })
+      .catch(error => { if (active) setChangeError(error.message); });
+    return () => { active = false; };
+  }, [changePage, changeKind, revision]);
   const undoChange = async changeId => {
     setUndoBusy(changeId);
     setChangeError('');
     try {
       await apiService.post(`/entry-changes/${changeId}/undo`, {});
-      await loadChanges();
-      setResult(null); // refetch the transaction list below
+      setResult(null);
     } catch (undoError) {
       setChangeError(undoError.message);
     } finally {
@@ -89,6 +92,9 @@ export default function History() {
     const label = change.after?.category || change.after?.source
       || change.before?.category || change.before?.source || change.kind;
     const amount = change.after?.amount ?? change.before?.amount;
+    const record = change.after || change.before || {};
+    if (!showSavings && wallet?.accounts.some(a => a.kind === 'savings' &&
+      [record.accountId, record.fromAccountId, record.toAccountId].includes(a.id))) return SAVINGS_MASK;
     return `${change.action}${change.undoesChangeId ? ` (undoes #${change.undoesChangeId})` : ''}: ${label}${amount ? ` ${money.format(amount)}` : ''}`;
   };
 
@@ -96,7 +102,7 @@ export default function History() {
     setHiddenChanges(previous => {
       const next = new Set(previous);
       next.add(changeId);
-      try { localStorage.setItem('spendsmart-hidden-change-ids', JSON.stringify([...next])); } catch { /* best-effort */ }
+      try { localStorage.setItem(hiddenKey, JSON.stringify([...next])); } catch { /* best-effort */ }
       return next;
     });
   };
@@ -115,8 +121,19 @@ export default function History() {
         <TextField label="Search transactions" name="q" size="small" defaultValue={params.get('q') || ''} inputProps={{ maxLength: 100 }} />
         <TextField select label="Type" name="type" size="small" defaultValue={params.get('type') || ''}>
           <MenuItem value="">All types</MenuItem>
+          <MenuItem value="spending">Spending including refunds and interest</MenuItem>
+          <MenuItem value="purchases">Expenses including refunds</MenuItem>
+          <MenuItem value="earnings">Income including interest</MenuItem>
           {Object.entries(types).map(([value, { label }]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
         </TextField>
+        <TextField select label="Account" name="accountId" size="small" defaultValue={params.get('accountId') || ''} sx={{ minWidth: 160 }}>
+          <MenuItem value="">All accounts</MenuItem>
+          {wallet?.accounts.map(a => <MenuItem key={a.id} value={String(a.id)}>{a.kind === 'savings' && !showSavings ? 'Savings (hidden)' : a.name}</MenuItem>)}
+        </TextField>
+        {params.get('subcategory') && <input type="hidden" name="subcategory" value={params.get('subcategory')} />}
+        <TextField name="label" label="Exact category or source" size="small" defaultValue={params.get('label') || ''} />
+        <TextField name="method" label="Exact payment method" size="small" defaultValue={params.get('method') || ''} />
+        <input type="hidden" name="size" value={params.get('size') || '25'} />
         <TextField label="From" name="start" size="small" type="date" defaultValue={params.get('start') || ''} InputLabelProps={{ shrink: true }} />
         <TextField label="To" name="end" size="small" type="date" defaultValue={params.get('end') || ''} InputLabelProps={{ shrink: true }} />
         {/* Phase 2.2: exact tag filter (income/expense rows only). */}
@@ -142,18 +159,27 @@ export default function History() {
               <small>{[row.date, label, row.subcategory, row.paymentMethod, !row.destination && !hide && row.account].filter(Boolean).join(' · ')}</small>
               {row.notes && !hide && <small>{row.notes}</small>}
             </span>
-            <strong>{hide ? SAVINGS_MASK : `${sign}${money.format(row.amount)}`}</strong>
+            <strong>{hide ? SAVINGS_MASK : `${sign}${money.format(row.type === 'refund' ? -toMinorUnits(row.amount) : row.amount)}`}</strong>
           </>;
           const rowKey = `${row.type}-${row.id}`;
           return route
             ? <Link className="ledger-row" key={rowKey} to={`/dashboard/${route}?entry=${row.id}`}>{content}</Link>
             : <div className="ledger-row" key={rowKey}>{content}</div>;
         })}
-        {(page > 1 || data.hasMore) && <nav aria-label="History pages" className="ledger-history-pages">
+        <nav aria-label="History pages" className="record-pages">
+          <span aria-live="polite">{data.total} matches</span>
+          <select aria-label="Transactions per page" value={data.size} onChange={event => {
+            const next = new URLSearchParams(params);
+            next.set('size', event.target.value);
+            next.delete('page');
+            setParams(next);
+          }}>
+            {[5, 10, 25, 50].map(size => <option value={size} key={size}>{size} per page</option>)}
+          </select>
           <Button disabled={page === 1} onClick={() => changeHistoryPage(page - 1)}>Previous</Button>
-          <span>Page {page}</span>
+          <span>Page {page} of {Math.max(1, Math.ceil(data.total / data.size))}</span>
           <Button disabled={!data.hasMore} onClick={() => changeHistoryPage(page + 1)}>Next</Button>
-        </nav>}
+        </nav>
       </>}
     </section>
     <section className="ledger-panel" aria-label="Recent changes">
@@ -167,7 +193,7 @@ export default function History() {
       </div>
       {changeError && <Alert severity="error">{changeError}</Alert>}
       {!changes && !changeError && <LoadingIndicator label="Loading changes…" />}
-      {changes && <> 
+      {changes && <>
         {!changes.items.length && <EmptyState message="No changes recorded yet." />}
         {changes.items.filter(change => !hiddenChanges.has(change.id)).map(change => <div className="ledger-row" key={change.id}>
           <span className={`ledger-row-icon ${change.kind}`}><Undo fontSize="small" /></span>

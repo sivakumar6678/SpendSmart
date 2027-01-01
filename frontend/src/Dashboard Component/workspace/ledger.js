@@ -10,3 +10,9 @@ export function localDate(date = new Date()) {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
     .map(part => String(part).padStart(2, '0')).join('-');
 }
+
+export function inclusivePeriodEnd(endExclusive) {
+  const end = new Date(`${endExclusive}T12:00:00Z`);
+  end.setUTCDate(end.getUTCDate() - 1);
+  return end.toISOString().slice(0, 10);
+}

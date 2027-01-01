@@ -1,3 +1,5 @@
+import { useAppContext } from '../context/dashboardContext';
+import RecordList from './RecordList';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Button, Dialog, DialogActions, DialogContent,
@@ -25,6 +27,7 @@ function emptyLine() {
 }
 
 export default function IncomeAllocation() {
+  const { revision } = useAppContext();
   const [accounts, setAccounts] = useState([]);
   const [incomes, setIncomes] = useState([]);
   const [pockets, setPockets] = useState([]);
@@ -39,17 +42,17 @@ export default function IncomeAllocation() {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async active => {
     try {
       const [accountsData, incomeData, pocketData, goalData, templateData, allocationData] = await Promise.all([
         apiService.get('/accounts'),
-        apiService.income.getAll(),
+        apiService.collection('/get-user-income', 'recentIncome'),
         apiService.get('/savings-pockets'),
         apiService.savingGoal.getAll(),
-        apiService.get('/allocation-templates'),
-        apiService.get('/income-allocations'),
+        apiService.collection('/allocation-templates', 'templates'),
+        apiService.collection('/income-allocations', 'allocations'),
       ]);
+      if (!active()) return;
       setAccounts(accountsData.accounts || []);
       setIncomes(incomeData.recentIncome || []);
       setPockets(pocketData.pockets || []);
@@ -58,13 +61,18 @@ export default function IncomeAllocation() {
       setAllocations(allocationData.allocations || []);
       setError('');
     } catch (loadError) {
+      if (!active()) return;
       setError(loadError.message);
     } finally {
-      setLoading(false);
+      if (active()) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    load(() => active);
+    return () => { active = false; };
+  }, [load, revision]);
 
   const openTemplate = template => {
     setMessage('');
@@ -132,7 +140,6 @@ export default function IncomeAllocation() {
       }
       setMode('');
       setPreview(null);
-      await load();
     } catch (saveError) {
       setMessage(saveError.message);
     } finally {
@@ -145,7 +152,6 @@ export default function IncomeAllocation() {
     try {
       if (action === 'delete') await apiService.delete(`/income-allocations/${allocation.id}`);
       else await apiService.post(`/income-allocations/${allocation.id}/${action}`, {});
-      await load();
     } catch (actError) {
       setMessage(actError.message);
     }
@@ -155,7 +161,6 @@ export default function IncomeAllocation() {
     setMessage('');
     try {
       await apiService.delete(`/allocation-templates/${template.id}`);
-      await load();
     } catch (deleteError) {
       setMessage(deleteError.message);
     }
@@ -206,26 +211,26 @@ export default function IncomeAllocation() {
       <section className="ledger-panel">
         <h2>Income</h2>
         {!incomes.length && <EmptyState message="No income yet. Add income first, then allocate it here." />}
-        {incomes.map(income => <div className="ledger-row" key={income.id}>
+        <RecordList rows={incomes} label='income' text={i => [i.source, accounts.find(a => a.id === i.accountId)?.name]} date={i => i.date} amount={i => i.amount}>{page => page.map(income => <div className="ledger-row" key={income.id}>
           <span><strong>{income.source}</strong><small>{money.format(income.amount)} · {income.date}{income.accountId ? ` · ${accounts.find(a => a.id === income.accountId)?.name || 'Account'}` : ''}</small></span>
           <Button size="small" onClick={() => openAllocate(income)}>Allocate</Button>
-        </div>)}
+        </div>)}</RecordList>
       </section>
 
       <section className="ledger-panel">
         <h2>Allocation templates</h2>
         {!templates.length && <EmptyState message="No templates yet. Create one to split future income in one click." />}
-        {templates.map(template => <div className="ledger-row" key={template.id}>
+        <RecordList rows={templates} label='templates' text={t => [t.name, ...t.rules.map(r => r.destinationKind)]}>{page => page.map(template => <div className="ledger-row" key={template.id}>
           <span><strong>{template.name}</strong><small>{template.rules.map(rule => `${rule.destinationKind} ${rule.mode === 'percent' ? `${rule.value}%` : money.format(rule.value)}`).join(' · ')}</small></span>
           <Button size="small" startIcon={<EditOutlined />} onClick={() => openTemplate(template)}>Edit</Button>
           <Button size="small" color="error" onClick={() => deleteTemplate(template)}>Delete</Button>
-        </div>)}
+        </div>)}</RecordList>
       </section>
 
       <section className="ledger-panel">
         <h2>Allocation plans</h2>
         {!allocations.length && <EmptyState message="No allocations yet. Allocate an income above to create a draft plan." />}
-        {allocations.map(allocation => <div className="ledger-row" key={allocation.id}>
+        <RecordList rows={allocations} label='plans' text={a => [incomes.find(i => i.id === a.incomeId)?.source, a.templateName, a.status]} group={a => a.status} amount={a => a.totalAmount}>{page => page.map(allocation => <div className="ledger-row" key={allocation.id}>
           <span><strong>{incomes.find(i => i.id === allocation.incomeId)?.source || `Income #${allocation.incomeId}`}{allocation.templateName ? ` · ${allocation.templateName}` : ''}</strong>
             <small>{allocation.status} · Total {money.format(allocation.totalAmount)} · Allocated {money.format(allocation.allocatedAmount)} · Remaining {money.format(allocation.unallocatedAmount)}</small></span>
           {allocation.status === 'draft' && <>
@@ -233,7 +238,7 @@ export default function IncomeAllocation() {
             <Button size="small" onClick={() => act(allocation, 'reject')}>Reject</Button>
             <Button size="small" color="error" onClick={() => act(allocation, 'delete')}>Delete</Button>
           </>}
-        </div>)}
+        </div>)}</RecordList>
       </section>
     </>}
 

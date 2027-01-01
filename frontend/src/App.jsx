@@ -7,6 +7,7 @@ import LoginComponent from './Login Component';
 import LoadingIndicator from './Dashboard Component/components/common/LoadingIndicator';
 
 import PinGate from './Dashboard Component/workspace/PinGate';
+import { setQueueOwner } from './offlineQueue';
 
 const Dashboard = lazy(() => import('./Dashboard Component/index.jsx'));
 
@@ -14,9 +15,11 @@ function ProtectedDashboard() {
   const [authenticated, setAuthenticated] = useState(null);
   useEffect(() => {
     let active = true;
-    apiService.auth.session().then(() => { if (active) setAuthenticated(true); })
+    apiService.auth.session().then(session => {
+      if (active) { setQueueOwner(session.userId); setAuthenticated(session); }
+    })
       .catch(() => { if (active) setAuthenticated(false); });
-    return () => { active = false; };
+    return () => { active = false; setQueueOwner(null); };
   }, []);
 
   if (authenticated === null) return <LoadingIndicator label="Checking session…" />;
@@ -24,8 +27,8 @@ function ProtectedDashboard() {
 
   return (
     <Suspense fallback={<LoadingIndicator label="Loading dashboard…" />}>
-      <PinGate>
-        <Dashboard />
+      <PinGate sessionId={authenticated.sessionId}>
+        <Dashboard owner={authenticated.userId} />
       </PinGate>
     </Suspense>
   );

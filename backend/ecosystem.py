@@ -14,7 +14,9 @@ Bounded scope:
 """
 import json
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from sqlalchemy.exc import IntegrityError
+from accounts import assert_pocket_capacity
 
 from flask import Blueprint, Response, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required, get_jwt
@@ -36,15 +38,11 @@ RESTORE_TABLES_IN_DELETE_ORDER = [
     # enforce FKs but order keeps intent clear).
     IncomeAllocationLine, IncomeAllocation, AllocationTemplateRule,
     AllocationTemplate, EntryChange, ScheduleOccurrence, Schedule,
-    PlannedExpense, TransactionTag, IncomeTag, EmiPlan, CreditCardPayment,
+    PlannedExpense, TransactionTag, IncomeTag, CreditCardPayment, EmiPlan,
     LoanRepayment, AccountTransfer, Adjustment, Transaction, Income,
-    SavingsPocket, Budget, CreditCard, Loan, Tag, Category,
+    SavingGoal, SavingsPocket, Budget, CreditCard, Loan, Tag, Category,
     Account, Notification, Achievement,
 ]
-# SavingGoal is handled explicitly in restore (delete + insert after
-# the loop) because it sits mid-order in both directions.
-
-
 def _preference_view(pref):
     def _json_or_none(raw):
         if not raw:
@@ -72,10 +70,16 @@ def _get_or_create_preference(user_id):
 @ecosystem_bp.get('/preferences')
 @jwt_required()
 def get_preferences():
-    user_id = get_jwt_identity()
-    pref = _get_or_create_preference(user_id)
-    db.session.commit()
-    return jsonify(_preference_view(pref))
+    return jsonify(_read_preferences(get_jwt_identity()))
+
+
+def _read_preferences(user_id):
+    pref = UserPreference.query.filter_by(user_id=user_id).first()
+    if pref is None:
+        return dict(theme='light', currency='INR', salaryDay=None,
+                       privacyAllAmounts=False, dashboardWidgets=None,
+                       notificationPrefs=None)
+    return _preference_view(pref)
 
 
 @ecosystem_bp.put('/preferences')
@@ -95,6 +99,9 @@ def update_preferences():
     salary_day = data.get('salaryDay', None)
     if salary_day is not None and (type(salary_day) is not int or not 1 <= salary_day <= 28):
         return jsonify(error='Salary day must be between 1 and 28'), 400
+    if 'privacyAllAmounts' in data and type(data['privacyAllAmounts']) is not bool:
+        return jsonify(error='privacyAllAmounts must be true or false'), 400
+    User.query.filter_by(id=user_id).with_for_update().first()
     pref = _get_or_create_preference(user_id)
     if theme is not None:
         pref.theme = theme
@@ -103,8 +110,6 @@ def update_preferences():
     if 'salaryDay' in data:
         pref.salary_day = salary_day
     if 'privacyAllAmounts' in data:
-        if type(data['privacyAllAmounts']) is not bool:
-            return jsonify(error='privacyAllAmounts must be true or false'), 400
         pref.privacy_all_amounts = data['privacyAllAmounts']
     if 'dashboardWidgets' in data:
         pref.dashboard_widgets_json = json.dumps(data['dashboardWidgets'])
@@ -151,20 +156,20 @@ def list_sessions():
     user_id = get_jwt_identity()
     current_jti = get_jwt().get('jti')
     now = datetime.now(timezone.utc)
-    rows = (LoginSession.query.filter_by(user_id=user_id)
-            .order_by(LoginSession.created_at.desc()).limit(100).all())
+    from routes import apply_pagination
+    try:
+        rows = apply_pagination(LoginSession.query.filter_by(user_id=user_id)
+            .filter(LoginSession.revoked_at.is_(None), LoginSession.expires_at > int(now.timestamp()))
+            .order_by((LoginSession.jti == current_jti).desc(),
+                      LoginSession.created_at.desc(), LoginSession.jti), default_limit=100).all()
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     sessions = []
-    seen_devices = set()
     for row in rows:
         expires = row.expires_at
         expired = expires is not None and int(expires) < int(now.timestamp())
         if row.revoked_at is not None or expired:
             continue
-
-        device_key = (row.ip_address or '', row.user_agent or '')
-        if device_key in seen_devices:
-            continue
-        seen_devices.add(device_key)
 
         sessions.append(dict(
             jti=row.jti, current=row.jti == current_jti,
@@ -205,7 +210,7 @@ def revoke_all_sessions(user_id, keep_jti=None):
 
 def _serialize_value(value):
     if isinstance(value, Decimal):
-        return format(value, '.2f')
+        return format(value, 'f')
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     return value
@@ -259,12 +264,10 @@ def _user_tables(user_id):
 @jwt_required()
 def export_backup():
     user_id = get_jwt_identity()
-    pref = _get_or_create_preference(user_id)
-    db.session.commit()
     payload = dict(
         format='SpendSmartBackup', version=BACKUP_VERSION,
         exportedAt=datetime.now(timezone.utc).isoformat(),
-        preferences=_preference_view(pref),
+        preferences=_read_preferences(user_id),
         tables=_user_tables(user_id))
     body = json.dumps(payload)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
@@ -273,47 +276,91 @@ def export_backup():
                              f'attachment; filename="spendsmart-backup-{stamp}.json"'})
 
 
-def _validate_backup(payload):
-    """Full-payload validation before any delete/insert. Returns a list
-    of error strings (empty = valid). Checks table names, row shapes,
-    FK references within the payload, money/date parseability."""
-    errors = []
-    if not isinstance(payload, dict):
-        return ['Backup must be a JSON object']
-    if payload.get('format') != 'SpendSmartBackup':
-        errors.append('Unrecognized backup format')
-    if payload.get('version') != BACKUP_VERSION:
-        errors.append(f'Unsupported backup version: {payload.get("version")}')
+def _restore_value(column, value):
+    if value is None:
+        if not column.nullable:
+            raise ValueError
+        return None
+    kind = column.type
+    if isinstance(kind, db.Numeric):
+        if not isinstance(value, (str, int)):
+            raise ValueError
+        number = Decimal(value)
+        if (not number.is_finite() or number.adjusted() >= kind.precision - kind.scale
+                or number.as_tuple().exponent < -kind.scale):
+            raise ValueError
+        return number
+    if isinstance(kind, db.DateTime):
+        return datetime.fromisoformat(value)
+    if isinstance(kind, db.Date):
+        return date.fromisoformat(value)
+    if isinstance(kind, db.Integer):
+        if type(value) is not int or not -(2**31) <= value < 2**31:
+            raise ValueError
+        if (column.primary_key or column.foreign_keys) and value <= 0:
+            raise ValueError
+    if isinstance(kind, db.Boolean) and type(value) is not bool:
+        raise ValueError
+    if isinstance(kind, db.String) and (not isinstance(value, str)
+                                       or (kind.length and len(value) > kind.length)):
+        raise ValueError
+    return value
+
+
+def _validate_backup(payload, user_id):
+    """Validate and convert the complete export before any database changes."""
+    if (not isinstance(payload, dict) or payload.get('format') != 'SpendSmartBackup'
+            or payload.get('version') != BACKUP_VERSION):
+        return ['Unrecognized backup format or version']
+    prefs = payload.get('preferences')
+    if not isinstance(prefs, dict):
+        return ['Missing preferences']
+    salary_day = prefs.get('salaryDay')
+    currency = prefs.get('currency')
+    if (prefs.get('theme') not in ('light', 'dark')
+            or not isinstance(currency, str) or not 1 <= len(currency.strip()) <= 8
+            or type(prefs.get('privacyAllAmounts')) is not bool
+            or (salary_day is not None and (type(salary_day) is not int or not 1 <= salary_day <= 28))):
+        return ['Invalid preferences']
     tables = payload.get('tables')
-    if not isinstance(tables, dict):
-        errors.append('Backup is missing tables')
-        return errors
-    known = {m.__tablename__ for m in RESTORE_TABLES_IN_DELETE_ORDER} | {'saving_goals'}
-    for name in tables:
-        if name not in known:
-            errors.append(f'Unknown table in backup: {name}')
-    # Per-row required-field + type checks for the core financial tables.
-    required = {
-        'accounts': ['id', 'name', 'kind', 'opening_balance'],
-        'transactions': ['id', 'user_id', 'category', 'amount', 'date', 'payment_method'],
-        'incomes': ['id', 'user_id', 'source', 'amount', 'date'],
-        'budgets': ['id', 'user_id', 'amount', 'month', 'year'],
-    }
-    for table, fields in required.items():
-        for row in tables.get(table, []) or []:
-            if not isinstance(row, dict):
-                errors.append(f'{table}: row is not an object')
+    models = {m.__tablename__: m for m in RESTORE_TABLES_IN_DELETE_ORDER}
+    if not isinstance(tables, dict) or set(tables) != set(models):
+        return ['Backup must contain the complete set of financial tables']
+    ids = {}
+    for name, model in models.items():
+        table = model.__table__
+        if not isinstance(tables[name], list):
+            return [f'{name} must be a list']
+        keys = set()
+        ids[name] = set()
+        for row in tables[name]:
+            if not isinstance(row, dict) or set(row) != set(table.columns.keys()):
+                return [f'Invalid or incomplete row in {name}']
+            if 'user_id' in row and str(row['user_id']) != str(user_id):
+                return ['Backup belongs to another account']
+            for column in table.columns:
+                if column.computed is not None:
+                    continue
+                try:
+                    row[column.name] = _restore_value(column, row[column.name])
+                except (ValueError, TypeError, InvalidOperation, OverflowError):
+                    return [f'Invalid {name}.{column.name}']
+            key = tuple(row[c.name] for c in table.primary_key)
+            if key in keys:
+                return [f'Duplicate record in {name}']
+            keys.add(key)
+            if 'id' in row:
+                ids[name].add(row['id'])
+    for name, model in models.items():
+        for fk in model.__table__.foreign_keys:
+            target = fk.column.table.name
+            if target == 'users':
                 continue
-            for field in fields:
-                if field not in row or row[field] is None:
-                    errors.append(f'{table}: row missing {field}')
-            for money_field in ('amount', 'opening_balance'):
-                if money_field in row and row[money_field] is not None:
-                    try:
-                        Decimal(str(row[money_field]))
-                    except Exception:
-                        errors.append(f'{table}: invalid {money_field} {row[money_field]!r}')
-    return errors
+            for row in tables[name]:
+                reference = row[fk.parent.name]
+                if reference is not None and reference not in ids[target]:
+                    return [f'Missing reference for {name}.{fk.parent.name}']
+    return []
 
 
 @ecosystem_bp.post('/backup/restore')
@@ -329,7 +376,7 @@ def restore_backup():
         return jsonify(error='Download a fresh backup first, then confirm the restore'), 400
     user_id = get_jwt_identity()
     payload = request.get_json(silent=True)
-    errors = _validate_backup(payload)
+    errors = _validate_backup(payload, user_id)
     if errors:
         return jsonify(error='Backup validation failed; nothing was changed.',
                        details=errors[:20]), 400
@@ -340,6 +387,10 @@ def restore_backup():
         # Delete children-first.
         for model in RESTORE_TABLES_IN_DELETE_ORDER:
             name = model.__tablename__
+            if model is Transaction:
+                Transaction.query.filter_by(user_id=user_id).filter(Transaction.refund_of.isnot(None)).delete(synchronize_session=False)
+            if model is EntryChange:
+                EntryChange.query.filter_by(user_id=user_id).filter(EntryChange.undoes_change_id.isnot(None)).delete(synchronize_session=False)
             if model is ScheduleOccurrence:
                 db.session.query(model).filter(
                     model.schedule_id.in_(
@@ -365,84 +416,38 @@ def restore_backup():
                     db.session.query(Transaction.id).filter_by(user_id=user_id))).delete(synchronize_session=False)
             else:
                 db.session.query(model).filter_by(user_id=user_id).delete(synchronize_session=False)
-        db.session.query(SavingGoal).filter_by(user_id=user_id).delete(synchronize_session=False)
         db.session.flush()
-        # Insert parents-first (reverse delete order), remapping user_id.
         counts = {}
         for model in reversed(RESTORE_TABLES_IN_DELETE_ORDER):
-            name = model.__tablename__
-            rows = tables.get(name) or []
-            for raw in rows:
-                # Computed columns (e.g. budgets.category_key) are
-                # generated by the DB — never insert them.
-                values = {k: v for k, v in raw.items()
-                          if k in model.__table__.columns
-                          and not model.__table__.columns[k].computed}
-                values['user_id'] = user_id
-                # Dates/datetimes arrive as ISO strings; SQLAlchemy
-                # Date/DateTime columns accept them via type processors
-                # on SQLite/MySQL drivers after explicit conversion:
-                for col in model.__table__.columns:
-                    if col.name in values and isinstance(values[col.name], str):
-                        col_type = str(col.type).upper()
-                        if col_type.startswith('DATE') and 'TIME' not in col_type:
-                            try:
-                                values[col.name] = datetime.fromisoformat(values[col.name][:10]).date()
-                            except ValueError:
-                                pass
-                        elif 'DATETIME' in col_type:
-                            try:
-                                values[col.name] = datetime.fromisoformat(values[col.name].replace('Z', '+00:00'))
-                            except ValueError:
-                                pass
-                        elif 'NUMERIC' in col_type or 'DECIMAL' in col_type:
-                            # Money must restore as exact Decimal, never
-                            # via float-affinity text storage.
-                            try:
-                                values[col.name] = Decimal(values[col.name])
-                            except Exception:
-                                pass
+            table = model.__table__
+            rows = tables[table.name]
+            # Parents precede refunds, undo records and subcategories.
+            parent = {Transaction: 'refund_of', EntryChange: 'undoes_change_id',
+                      Category: 'parent_id'}.get(model)
+            if parent:
+                rows.sort(key=lambda row: row[parent] is not None)
+                roots = {row['id'] for row in rows if row[parent] is None}
+                if any(row[parent] is not None and row[parent] not in roots for row in rows):
+                    raise ValueError('Invalid nested reference')
+            for row in rows:
+                values = {c.name: row[c.name] for c in table.columns if c.computed is None}
                 db.session.add(model(**values))
-            counts[name] = len(rows)
+            counts[table.name] = len(rows)
             db.session.flush()
-        # saving_goals last (parents are accounts/pockets, inserted above).
-        for raw in tables.get('saving_goals') or []:
-            values = {k: v for k, v in raw.items()
-                      if k in SavingGoal.__table__.columns
-                      and not SavingGoal.__table__.columns[k].computed}
-            values['user_id'] = user_id
-            if isinstance(values.get('target_date'), str):
-                try:
-                    values['target_date'] = datetime.fromisoformat(values['target_date'][:10]).date()
-                except ValueError:
-                    pass
-            for money_field in ('target_amount', 'current_amount'):
-                if isinstance(values.get(money_field), str):
-                    try:
-                        values[money_field] = Decimal(values[money_field])
-                    except Exception:
-                        pass
-            db.session.add(SavingGoal(**values))
-        counts['saving_goals'] = len(tables.get('saving_goals') or [])
-        db.session.flush()
-        # Preferences (optional in payload).
-        prefs = payload.get('preferences')
-        if isinstance(prefs, dict):
-            pref = _get_or_create_preference(user_id)
-            if prefs.get('theme') in ('light', 'dark'):
-                pref.theme = prefs['theme']
-            if isinstance(prefs.get('currency'), str) and prefs['currency'].strip():
-                pref.currency = prefs['currency'].strip()[:8]
-            if prefs.get('salaryDay') is None or (
-                    type(prefs.get('salaryDay')) is int and 1 <= prefs['salaryDay'] <= 28):
-                pref.salary_day = prefs.get('salaryDay')
-            if type(prefs.get('privacyAllAmounts')) is bool:
-                pref.privacy_all_amounts = prefs['privacyAllAmounts']
-            if 'dashboardWidgets' in prefs:
-                pref.dashboard_widgets_json = json.dumps(prefs['dashboardWidgets'])
-            if 'notificationPrefs' in prefs:
-                pref.notification_prefs_json = json.dumps(prefs['notificationPrefs'])
+        for account_id in {row['account_id'] for row in tables['savings_pockets']}:
+            assert_pocket_capacity(user_id, account_id)
+        prefs = payload['preferences']
+        pref = _get_or_create_preference(user_id)
+        pref.theme = prefs['theme']
+        pref.currency = prefs['currency'].strip()
+        pref.salary_day = prefs.get('salaryDay')
+        pref.privacy_all_amounts = prefs['privacyAllAmounts']
+        pref.dashboard_widgets_json = json.dumps(prefs.get('dashboardWidgets'))
+        pref.notification_prefs_json = json.dumps(prefs.get('notificationPrefs'))
         db.session.commit()
+    except (ValueError, IntegrityError):
+        db.session.rollback()
+        return jsonify(error='Invalid financial records or links. Nothing was changed.'), 400
     except Exception:
         db.session.rollback()
         return jsonify(error='Restore failed; no records were changed'), 500

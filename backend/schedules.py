@@ -23,6 +23,25 @@ def next_date(due, frequency, anchor):
     return date(year, month, min(anchor.day, monthrange(year, month)[1]))
 
 
+def due_dates(item, start, end):
+    """Expand the inclusive display window without running the posting catch-up loop."""
+    cursor = item.next_due
+    if cursor < start:
+        if item.frequency == 'weekly':
+            cursor = start + timedelta(days=(cursor - start).days % 7)
+        else:
+            month = start.month if item.frequency == 'monthly' else item.anchor_date.month
+            cursor = date(start.year, month, min(item.anchor_date.day, monthrange(start.year, month)[1]))
+            if cursor < start:
+                cursor = next_date(cursor, item.frequency, item.anchor_date)
+    while cursor <= end:
+        yield cursor
+        try:
+            cursor = next_date(cursor, item.frequency, item.anchor_date)
+        except (OverflowError, ValueError):
+            break
+
+
 MODES = ('confirm', 'reminder', 'automatic')
 # Automatic catch-up cap per schedule per load, so a long pause cannot
 # flood entries in one request; remaining due dates process next load.

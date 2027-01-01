@@ -1,12 +1,14 @@
+import { useAppContext } from '../context/dashboardContext';
+import RecordList from './RecordList';
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import PropTypes from 'prop-types';
 import {
   Alert, Button, FormControlLabel, MenuItem, Stack, Switch, Table, TableBody,
   TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { apiService } from '../../services/api';
-import { money, localDate } from './ledger';
+import { money, localDate, inclusivePeriodEnd } from './ledger';
 import EmptyState from '../components/common/EmptyState';
 import LoadingIndicator from '../components/common/LoadingIndicator';
 
@@ -21,44 +23,42 @@ const PRESETS = [
 ];
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-function inclusivePeriodEnd(endExclusive) {
-  const end = new Date(`${endExclusive}T12:00:00Z`);
-  end.setUTCDate(end.getUTCDate() - 1);
-  return end.toISOString().slice(0, 10);
-}
-
 const breakdownRowShape = {
   label: PropTypes.string,
   amount: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   count: PropTypes.number,
 };
 
-function BreakdownTable({ title, rows, onPick }) {
+function BreakdownTable({ title, rows, onPick, history }) {
   const list = rows ?? [];
   return <section className="ledger-panel">
     <h2>{title}</h2>
     {!list.length && <EmptyState message="No data in this period." />}
-    {!!list.length && <Table size="small">
+    {!!list.length && <RecordList rows={list} label={title} text={r => [r.label]} amount={r => r.amount}>{page => <div className="record-table"><Table size="small">
       <TableHead><TableRow><TableCell>Label</TableCell><TableCell align="right">Amount</TableCell><TableCell align="right">Entries</TableCell></TableRow></TableHead>
       <TableBody>
-        {list.map(row => <TableRow key={row.label} onClick={onPick ? () => onPick(row) : undefined}
+        {page.map(row => <TableRow key={row.label} onClick={onPick ? () => onPick(row) : undefined}
             style={onPick ? { cursor: 'pointer' } : undefined}>
-          <TableCell>{row.label}</TableCell>
+          <TableCell>
+            {onPick ? <Button size="small" onClick={event => { event.stopPropagation(); onPick(row); }}>{row.label}</Button> : row.label}
+            {history && <Link className="report-link" onClick={event => event.stopPropagation()} to={history(row)}>Transactions</Link>}
+          </TableCell>
           <TableCell align="right">{money.format(row.amount)}</TableCell>
           <TableCell align="right">{row.count}</TableCell>
         </TableRow>)}
       </TableBody>
-    </Table>}
+    </Table></div>}</RecordList>}
   </section>;
 }
 
 BreakdownTable.propTypes = {
   title: PropTypes.string,
   rows: PropTypes.arrayOf(PropTypes.shape(breakdownRowShape)),
-  onPick: PropTypes.func,
+  onPick: PropTypes.func, history: PropTypes.func,
 };
 
 export default function Analytics() {
+  const { revision } = useAppContext();
   const navigate = useNavigate();
   const today = new Date();
   const [preset, setPreset] = useState('monthly');
@@ -86,6 +86,7 @@ export default function Analytics() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [reload, setReload] = useState(0);
 
   const periodQuery = useCallback(() => {
     const base = new URLSearchParams({ preset, month: String(month), year: String(year), includeSavings: includeSavings ? '1' : '0' });
@@ -96,20 +97,31 @@ export default function Analytics() {
     return base.toString();
   }, [preset, month, year, anchor, startDate, endDate, includeSavings, compare]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async active => {
     try {
-      setData(await apiService.get(`/analytics?${periodQuery()}`));
+      const result = await apiService.get(`/analytics?${periodQuery()}`);
+      if (!active()) return;
+      setData(result);
       setError('');
     } catch (loadError) {
+      if (!active()) return;
       setError(loadError.message);
       setData(null);
     } finally {
-      setLoading(false);
+      if (active()) setLoading(false);
     }
   }, [periodQuery]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    load(() => active);
+    return () => { active = false; };
+  }, [load, revision, reload]);
+
+  const transactions = (type, field) => row => '/dashboard/history?' + new URLSearchParams({
+    start: data.start, end: inclusivePeriodEnd(data.endExclusive), type, [field]: row.label,
+  });
 
   return <>
     <header className="ledger-heading">
@@ -140,7 +152,7 @@ export default function Analytics() {
       {/* Phase 4.3: compare with the preceding equal window. */}
       <FormControlLabel label="Compare to previous period"
         control={<Switch checked={compare} onChange={e => setCompare(e.target.checked)} />} />
-      <Button variant="contained" onClick={load}>Refresh</Button>
+      <Button variant="contained" disabled={loading} onClick={() => setReload(value => value + 1)}>Refresh</Button>
       {/* Phase 4.5 (user decision): CSV per domain. Savings amounts stay
           masked unless savings figures are included above. */}
       <span>
@@ -169,7 +181,7 @@ export default function Analytics() {
       </Alert>}
       <div className="ledger-metrics">
         <section className="ledger-panel ledger-balance"><h2>Net</h2><strong>{money.format(data.totals.net)}</strong>
-          <p>{data.start} → {data.endExclusive} ({data.days} days{data.complete ? '' : ', incomplete'})</p></section>
+          <p>{data.start} → {inclusivePeriodEnd(data.endExclusive)} ({data.days} days{data.complete ? '' : ', incomplete'})</p></section>
         <section className="ledger-panel"><h2>Income</h2><strong>{money.format(data.totals.income)}</strong><p>Recorded in period</p></section>
         <section className="ledger-panel"><h2>Expenses</h2><strong>{money.format(data.totals.expenses)}</strong>
           <p>Essential {money.format(data.essentialTotal)} · Optional {money.format(data.optionalTotal)}</p></section>
@@ -179,12 +191,12 @@ export default function Analytics() {
       </div>
 
       <div className="ledger-columns">
-        <BreakdownTable title="Expenses by category" rows={data.categories}
+        <BreakdownTable title="Expenses by category" rows={data.categories} history={transactions('spending', 'label')}
           onPick={row => setDrillCategory(prev => prev === row.label ? null : row.label)} />
-        <BreakdownTable title="Income by source" rows={data.incomeSources}
+        <BreakdownTable title="Income by source" rows={data.incomeSources} history={transactions('earnings', 'label')}
           onPick={row => setDrillSource(prev => prev === row.label ? null : row.label)} />
-        <BreakdownTable title="Expenses by payment method" rows={data.paymentMethods} />
-        <BreakdownTable title="Income by payment method" rows={data.incomeMethods} />
+        <BreakdownTable title="Expenses by payment method" rows={data.paymentMethods} history={transactions('spending', 'method')} />
+        <BreakdownTable title="Income by payment method" rows={data.incomeMethods} history={transactions('earnings', 'method')} />
       </div>
 
       {/* Phase 4.2 drill-down: subcategory level, then transactions. */}
@@ -194,7 +206,7 @@ export default function Analytics() {
           rows={data.drilldown.expenseSubcategories[drillCategory]}
           onPick={row => {
             if (!row.subcategoryId) return;
-            navigate(`/dashboard/history?subcategory=${row.subcategoryId}&type=expense&start=${data.start}&end=${inclusivePeriodEnd(data.endExclusive)}`);
+            navigate(`/dashboard/history?subcategory=${row.subcategoryId}&type=purchases&start=${data.start}&end=${inclusivePeriodEnd(data.endExclusive)}`);
           }}
         />)}
       {drillSource && data.drilldown?.incomeSubcategories?.[drillSource] && (
@@ -207,12 +219,12 @@ export default function Analytics() {
           }}
         />)}
       {(drillCategory || drillSource) && <Typography variant="caption" color="text.secondary">
-        Open the {drillCategory ? 'Expenses' : 'Income'} page and filter by {drillCategory || drillSource} to see individual transactions.
+        Use Transactions on the parent row to see the full breakdown including any loan interest.
       </Typography>}
 
       {/* Phase 4.3 comparison vs previous equal window. */}
       {data.comparison && <section className="ledger-panel">
-        <h2>Compared with previous period ({data.comparison.previousStart} → {data.comparison.previousEndExclusive})</h2>
+        <h2>Compared with previous period ({data.comparison.previousStart} → {inclusivePeriodEnd(data.comparison.previousEndExclusive)})</h2>
         {data.comparison.unequal && <Alert severity="info" sx={{ mb: 1 }}>
           Completeness differs between the two windows — deltas compare a finished window with a partial one.
         </Alert>}
@@ -221,17 +233,23 @@ export default function Analytics() {
           Expenses {money.format(data.comparison.previousTotals.expenses)} → {money.format(data.totals.expenses)} (Δ {money.format(data.comparison.deltas.expenses)}) ·
           Net Δ {money.format(data.comparison.deltas.net)}
         </Typography>
-        <Table size="small">
-          <TableHead><TableRow><TableCell>Category</TableCell><TableCell align="right">Previous</TableCell><TableCell align="right">Current</TableCell><TableCell align="right">Δ</TableCell></TableRow></TableHead>
+        {[
+          ['Category', data.comparison.categoryDeltas, 'spending'],
+          ['Source', data.comparison.sourceDeltas, 'earnings'],
+        ].map(([title, rows, type]) => <RecordList key={type} rows={rows} label={title.toLowerCase() + ' changes'}
+          text={r => [r.label]} amount={r => r.delta}>{page => <div className="record-table"><Table size="small">
+          <TableHead><TableRow><TableCell>{title}</TableCell><TableCell align="right">Previous</TableCell><TableCell align="right">Current</TableCell><TableCell align="right">Δ</TableCell></TableRow></TableHead>
           <TableBody>
-            {data.comparison.categoryDeltas.map(row => <TableRow key={row.label}>
+            {page.map(row => <TableRow key={row.label}>
               <TableCell>{row.label}</TableCell>
-              <TableCell align="right">{money.format(row.previous)}</TableCell>
-              <TableCell align="right">{money.format(row.current)}</TableCell>
+              <TableCell align="right"><Link to={'/dashboard/history?' + new URLSearchParams({
+                type, label: row.label, start: data.comparison.previousStart, end: inclusivePeriodEnd(data.comparison.previousEndExclusive),
+              })}>{money.format(row.previous)}</Link></TableCell>
+              <TableCell align="right"><Link to={transactions(type, 'label')(row)}>{money.format(row.current)}</Link></TableCell>
               <TableCell align="right">{money.format(row.delta)}</TableCell>
             </TableRow>)}
           </TableBody>
-        </Table>
+        </Table></div>}</RecordList>)}
       </section>}
 
       {!hiddenWidgets.has('patterns') && <section className="ledger-panel">
@@ -251,10 +269,10 @@ export default function Analytics() {
         {!hiddenWidgets.has('wallets') && <section className="ledger-panel">
           <h2>Wallets</h2>
           {!data.wallets.length && <EmptyState message="No accounts yet." />}
-          {data.wallets.map(wallet => <div className="ledger-row" key={wallet.id}>
+          <RecordList rows={data.wallets} label='wallets' text={r => [r.name, r.kind]} group={r => r.kind} amount={r => r.balance}>{page => page.map(wallet => <div className="ledger-row" key={wallet.id}>
             <span><strong>{wallet.name}</strong><small>{wallet.kind}</small></span>
             <strong>{wallet.balance === null ? 'Hidden (savings)' : money.format(wallet.balance)}</strong>
-          </div>)}
+          </div>)}</RecordList>
           {data.reservedBalance !== null && <Typography variant="body2" sx={{ mt: 1 }}>
             Reserved in pockets: {money.format(data.reservedBalance)}
           </Typography>}
@@ -265,14 +283,14 @@ export default function Analytics() {
             Card outstanding {money.format(data.totalCardOutstanding)} of {money.format(data.totalCreditLimit)} limit ·
             Loan principal owed {money.format(data.debtPrincipal)} · Interest repaid {money.format(data.debtInterestRepaid)}
           </Typography>
-          {data.creditCards.map(card => <div className="ledger-row" key={card.id}>
+          <RecordList rows={data.creditCards} label='cards' text={r => [r.name]} amount={r => r.outstanding}>{page => page.map(card => <div className="ledger-row" key={card.id}>
             <span><strong>{card.name}</strong><small>Available {money.format(card.availableCredit)}</small></span>
             <strong>{money.format(card.outstanding)}</strong>
-          </div>)}
-          {data.loans.map(loan => <div className="ledger-row" key={loan.id}>
+          </div>)}</RecordList>
+          <RecordList rows={data.loans} label='loans' text={r => [r.name, r.direction]} group={r => r.direction} amount={r => r.outstandingPrincipal}>{page => page.map(loan => <div className="ledger-row" key={loan.id}>
             <span><strong>{loan.name}</strong><small>{loan.direction} · repaid principal {money.format(loan.repaidPrincipal)}</small></span>
             <strong>{money.format(loan.outstandingPrincipal)}</strong>
-          </div>)}
+          </div>)}</RecordList>
         </section>}
       </div>
 
@@ -280,10 +298,10 @@ export default function Analytics() {
         <h2>Saving goals</h2>
         <Typography variant="body2" sx={{ mb: 1 }}>Contributions approved in this period: {money.format(data.savingsContributions ?? 0)}</Typography>
         {!data.goals.length && <EmptyState message="No saving goals yet." />}
-        {data.goals.map(goal => <div className="ledger-row" key={goal.id}>
+        <RecordList rows={data.goals} label='goals' text={r => [r.title, r.kind]} group={r => r.completed ? 'Completed' : 'In progress'} amount={r => r.currentAmount}>{page => page.map(goal => <div className="ledger-row" key={goal.id}>
           <span><strong>{goal.title}</strong><small>{goal.kind === 'emergency_fund' ? 'Emergency fund · ' : ''}{goal.progressPercent}%{goal.completed ? ' · completed' : ''}</small></span>
           <strong>{money.format(goal.currentAmount)} / {money.format(goal.targetAmount)}</strong>
-        </div>)}
+        </div>)}</RecordList>
       </section>}
     </>}
   </>;

@@ -1,45 +1,13 @@
-import React, { useState } from 'react';
+import { Button, List, ListItem, ListItemIcon, ListItemText } from '@mui/material';
 import {
-  Box,
-  Typography,
-  IconButton,
-  Badge,
-  Menu,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemIcon,
-  Divider,
-  Button,
-} from '@mui/material';
-import {
-  Notifications as NotificationsIcon,
-  MarkEmailRead as MarkReadIcon,
-  Warning as WarningIcon,
-  Info as InfoIcon,
-  CheckCircle as CheckCircleIcon,
-  Lightbulb as LightbulbIcon,
-  EmojiEvents as AchievementIcon
+  Warning as WarningIcon, Info as InfoIcon, CheckCircle as CheckCircleIcon,
+  Lightbulb as LightbulbIcon, EmojiEvents as AchievementIcon,
 } from '@mui/icons-material';
 import { useAppContext } from '../../context/dashboardContext';
+import RecordList from '../../workspace/RecordList';
 
-const NotificationCenter = () => {
+export default function NotificationCenter() {
   const { notifications, unreadNotifications, markNotificationsAsRead } = useAppContext();
-  const [anchorEl, setAnchorEl] = useState(null);
-  const open = Boolean(anchorEl);
-
-  const handleClick = (event) => {
-    setAnchorEl(event.currentTarget);
-    // If there are unread notifications, mark them as read when opening the menu
-    if (unreadNotifications > 0) {
-      markNotificationsAsRead();
-    }
-  };
-
-  const handleClose = () => {
-    setAnchorEl(null);
-  };
-
   // Get icon based on notification type
   const getNotificationIcon = (type) => {
     switch (type) {
@@ -61,115 +29,23 @@ const NotificationCenter = () => {
     }
   };
 
-  // Format notification date
-  const formatDate = (dateString) => {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffMs = now - date;
-    const diffMins = Math.floor(diffMs / (1000 * 60));
-    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 
-    if (diffMins < 60) {
-      return `${diffMins} minute${diffMins !== 1 ? 's' : ''} ago`;
-    } else if (diffHours < 24) {
-      return `${diffHours} hour${diffHours !== 1 ? 's' : ''} ago`;
-    } else if (diffDays < 7) {
-      return `${diffDays} day${diffDays !== 1 ? 's' : ''} ago`;
-    } else {
-      return date.toLocaleDateString();
-    }
-  };
-
-  return (
-    <>
-      <IconButton
-        onClick={handleClick}
-        size="large"
-        aria-controls={open ? 'notifications-menu' : undefined}
-        aria-haspopup="true"
-        aria-expanded={open ? 'true' : undefined}
-        color="inherit"
-      >
-        <Badge badgeContent={unreadNotifications} color="error">
-          <NotificationsIcon />
-        </Badge>
-      </IconButton>
-      
-      <Menu
-        id="notifications-menu"
-        anchorEl={anchorEl}
-        open={open}
-        onClose={handleClose}
-        PaperProps={{
-          elevation: 3,
-          sx: {
-            width: 350,
-            maxHeight: 500,
-            overflow: 'auto'
-          }
-        }}
-        transformOrigin={{ horizontal: 'right', vertical: 'top' }}
-        anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
-      >
-        <Box sx={{ p: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Typography variant="h6">Notifications</Typography>
-          {notifications.length > 0 && (
-            <Button
-              startIcon={<MarkReadIcon />}
-              size="small"
-              onClick={() => markNotificationsAsRead()}
-            >
-              Mark all as read
-            </Button>
-          )}
-        </Box>
-        
-        <Divider />
-        
-        {notifications.length === 0 ? (
-          <Box sx={{ p: 2, textAlign: 'center' }}>
-            <Typography variant="body2" color="text.secondary">
-              No notifications yet
-            </Typography>
-          </Box>
-        ) : (
-          <List sx={{ p: 0 }}>
-            {notifications.map((notification) => (
-              <React.Fragment key={notification.id}>
-                <ListItem
-                  alignItems="flex-start"
-                  sx={{
-                    backgroundColor: notification.read ? 'inherit' : 'rgba(25, 118, 210, 0.08)',
-                    '&:hover': {
-                      backgroundColor: 'rgba(0, 0, 0, 0.04)'
-                    }
-                  }}
-                >
-                  <ListItemIcon sx={{ minWidth: 40 }}>
-                    {getNotificationIcon(notification.type)}
-                  </ListItemIcon>
-                  <ListItemText
-                    primary={notification.message}
-                    secondary={formatDate(notification.created_at)}
-                    primaryTypographyProps={{
-                      variant: 'body2',
-                      fontWeight: notification.read ? 'normal' : 'medium'
-                    }}
-                    secondaryTypographyProps={{
-                      variant: 'caption',
-                      color: 'text.secondary'
-                    }}
-                  />
-                </ListItem>
-                <Divider component="li" />
-              </React.Fragment>
-            ))}
-          </List>
-        )}
-      </Menu>
-    </>
-  );
-};
-
-export default NotificationCenter;
+  return <>
+    <header className="ledger-heading">
+      <div><h1>Notifications</h1><p>{unreadNotifications} unread across all pages</p></div>
+      <Button disabled={!unreadNotifications} onClick={() => markNotificationsAsRead()}>Mark all as read</Button>
+    </header>
+    <section className="ledger-panel">
+      {!notifications.length && <p>No notifications yet.</p>}
+      <RecordList label="notifications" rows={notifications}
+        text={n => [n.message, n.type.replaceAll('_', ' ')]} group={n => n.read ? 'Read' : 'Unread'} date={n => n.created_at}>
+        {page => <List>{page.map(n => <ListItem divider key={n.id} sx={{ flexWrap: 'wrap', gap: 1 }}>
+          <ListItemIcon>{getNotificationIcon(n.type)}</ListItemIcon>
+          <ListItemText primary={n.message} primaryTypographyProps={{ fontWeight: n.read ? 400 : 700 }}
+            secondary={new Date(n.created_at).toLocaleString()} sx={{ flex: '1 1 200px', overflowWrap: 'anywhere' }} />
+          {!n.read && <Button size="small" onClick={() => markNotificationsAsRead([n.id])}>Mark read</Button>}
+        </ListItem>)}</List>}
+      </RecordList>
+    </section>
+  </>;
+}

@@ -1,3 +1,4 @@
+import RecordList from './RecordList';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Button, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography,
@@ -23,7 +24,7 @@ export default function EcosystemSettings() {
     try {
       const [p, s] = await Promise.all([
         apiService.get('/preferences'),
-        apiService.get('/sessions'),
+        apiService.collection('/sessions', 'sessions'),
       ]);
       setPrefs(p);
       setSessions(s.sessions || []);
@@ -68,7 +69,7 @@ export default function EcosystemSettings() {
         body: JSON.stringify(payload),
       }).then(r => r.json());
       if (!result || result.error) throw new Error(result?.error || 'Restore failed');
-      setMessage('Backup restored. Refresh accounts/goals to see the restored records.');
+      setMessage('Backup restored. Your workspace is refreshing.');
       await load();
     } catch (e) { setError(e.message); }
   };
@@ -149,7 +150,7 @@ export default function EcosystemSettings() {
       <section className="ledger-panel">
         <h2>Sessions</h2>
         {!sessions.length && <Typography variant="body2">No recorded sessions.</Typography>}
-        {sessions.map(s => (
+        <RecordList rows={sessions} label='sessions' text={s => [s.userAgent, s.ipAddress]} date={s => s.createdAt} group={s => s.current ? 'This session' : 'Other sessions'}>{page => page.map(s => (
           <div className="ledger-row" key={s.jti}>
             <span>
               <strong>{s.current ? 'This session' : 'Other session'}</strong>
@@ -160,7 +161,7 @@ export default function EcosystemSettings() {
               <Button size="small" onClick={() => revoke(s.jti)}>Revoke</Button>
             )}
           </div>
-        ))}
+        ))}</RecordList>
       </section>
 
       <section className="ledger-panel">
@@ -190,7 +191,7 @@ export default function EcosystemSettings() {
             Preview shows row errors and duplicates; nothing is written until you confirm.
           </Typography>
           <input ref={importInput} type="file" accept=".csv,text/csv" hidden
-            onChange={e => setImportFile(e.target.files?.[0] || null)} />
+            onChange={e => { setPreview(null); setImportFile(e.target.files?.[0] || null); }} />
           <Button variant="outlined" onClick={() => importInput.current?.click()}>
             {importFile ? importFile.name : 'Choose CSV file'}
           </Button>
@@ -200,11 +201,11 @@ export default function EcosystemSettings() {
               <Typography variant="body2">
                 New: {preview.counts?.new ?? 0} · Duplicates: {preview.counts?.duplicate ?? 0} · Errors: {preview.counts?.error ?? 0}
               </Typography>
-              {(preview.rows || []).filter(r => r.status !== 'new').slice(0, 20).map(r => (
+              <RecordList rows={preview.rows} label='import rows' text={r => [String(r.line), r.row?.category, r.row?.kind, r.error]} date={r => r.row?.date} group={r => r.status}>{page => page.map(r => (
                 <Typography key={r.line} variant="caption" color={r.status === 'error' ? 'error' : 'text.secondary'}>
-                  Line {r.line}: {r.status}{r.error ? ` — ${r.error}` : ''}
+                  Line {r.line} · {r.status} {r.row && [r.row.date, r.row.kind, r.row.category, r.row.amount].join(' · ')}{r.error ? ` — ${r.error}` : ''}
                 </Typography>
-              ))}
+              ))}</RecordList>
               <Button variant="contained" disabled={!preview.counts?.new} onClick={doConfirmImport}>
                 Confirm import ({preview.counts?.new ?? 0} new rows)
               </Button>

@@ -216,8 +216,12 @@ def _parse_desired_lines(user_id, data, income=None):
 @jwt_required()
 def list_templates():
     user_id = get_jwt_identity()
-    templates = AllocationTemplate.query.filter_by(user_id=user_id).order_by(
-        AllocationTemplate.name).limit(200).all()
+    from routes import apply_pagination
+    try:
+        templates = apply_pagination(AllocationTemplate.query.filter_by(user_id=user_id).order_by(
+            AllocationTemplate.name, AllocationTemplate.id)).all()
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     return jsonify(templates=[_template_view(t) for t in templates])
 
 
@@ -300,8 +304,12 @@ def list_allocations():
             return jsonify(error='Invalid allocation status'), 400
         query = query.filter_by(status=status)
     # Phase 7: bounded list (matches the platform pagination bounds).
-    rows = query.order_by(IncomeAllocation.created_at.desc(),
-                          IncomeAllocation.id.desc()).limit(200).all()
+    from routes import apply_pagination
+    try:
+        rows = apply_pagination(query.order_by(IncomeAllocation.created_at.desc(),
+                                               IncomeAllocation.id.desc())).all()
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     return jsonify(allocations=[_allocation_view(a) for a in rows])
 
 

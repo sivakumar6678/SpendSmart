@@ -1,3 +1,5 @@
+import { useAppContext } from '../context/dashboardContext';
+import RecordList from './RecordList';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField,
@@ -20,6 +22,7 @@ const KIND_LABELS = {
 };
 
 export default function PlannedExpenses() {
+  const { revision } = useAppContext();
   const [plans, setPlans] = useState([]);
   const [calendar, setCalendar] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -32,24 +35,29 @@ export default function PlannedExpenses() {
   const [month, setMonth] = useState(today.getMonth() + 1);
   const [year, setYear] = useState(today.getFullYear());
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async active => {
     try {
       const [planData, calendarData] = await Promise.all([
-        apiService.get('/planned-expenses?status=planned'),
+        apiService.get('/planned-expenses'),
         apiService.get(`/calendar?month=${month}&year=${year}`),
       ]);
+      if (!active()) return;
       setPlans(planData.planned || []);
       setCalendar(calendarData);
       setError('');
     } catch (loadError) {
+      if (!active()) return;
       setError(loadError.message);
     } finally {
-      setLoading(false);
+      if (active()) setLoading(false);
     }
   }, [month, year]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    load(() => active);
+    return () => { active = false; };
+  }, [load, revision]);
 
   const change = event => setForm(old => ({ ...old, [event.target.name]: event.target.value }));
 
@@ -61,7 +69,6 @@ export default function PlannedExpenses() {
       if (form.id) await apiService.put(`/planned-expenses/${form.id}`, form);
       else await apiService.post('/planned-expenses', form);
       setForm(null);
-      await load();
     } catch (saveError) {
       setMessage(saveError.message);
     } finally {
@@ -76,7 +83,6 @@ export default function PlannedExpenses() {
       if (action === 'confirm') await apiService.post(`/planned-expenses/${plan.id}/confirm`, {});
       else if (action === 'cancel') await apiService.post(`/planned-expenses/${plan.id}/cancel`, {});
       else await apiService.delete(`/planned-expenses/${plan.id}`);
-      await load();
     } catch (actError) {
       setMessage(actError.message);
     } finally {
@@ -84,9 +90,6 @@ export default function PlannedExpenses() {
       setConfirming(null);
     }
   };
-
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const cellFor = day => calendar?.byDay?.[`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`] || [];
 
   return <>
     <header className="ledger-heading">
@@ -99,18 +102,18 @@ export default function PlannedExpenses() {
     {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
     {loading ? <LoadingIndicator label="Loading plans…" /> : <>
       <section className="ledger-panel">
-        <h2>Upcoming plans</h2>
+        <h2>Expense plans</h2>
         {!plans.length && <EmptyState message="No planned expenses. Add an expected purchase or bill to forecast it here." />}
-        {plans.map(plan => <div className="ledger-row" key={plan.id}>
-          <span><strong>{plan.title}</strong><small>{plan.category} · {plan.plannedDate}{plan.notes ? ` · ${plan.notes}` : ''}</small></span>
+        <RecordList rows={plans} label='plans' text={p => [p.title, p.category, p.notes]} date={p => p.plannedDate} group={p => p.status} amount={p => p.amount}>{page => page.map(plan => <div className="ledger-row" key={plan.id}>
+          <span><strong>{plan.title}</strong><small>{plan.status} · {plan.category} · {plan.plannedDate}{plan.notes ? ` · ${plan.notes}` : ''}</small></span>
           <strong>{money.format(plan.amount)}</strong>
-          <div className="ledger-controls">
+          {plan.status === 'planned' && <div className="ledger-controls">
             <Button size="small" variant="contained" disabled={busy} onClick={() => setConfirming({ plan, action: 'confirm' })}>Confirm</Button>
             <Button size="small" disabled={busy} onClick={() => setConfirming({ plan, action: 'cancel' })}>Cancel plan</Button>
             <Button size="small" startIcon={<EditOutlined />} disabled={busy} onClick={() => { setMessage(''); setForm({ ...plan, accountId: plan.accountId ?? '' }); }}>Edit</Button>
             <Button size="small" color="error" disabled={busy} onClick={() => setConfirming({ plan, action: 'delete' })}><DeleteOutlined /></Button>
-          </div>
-        </div>)}
+          </div>}
+        </div>)}</RecordList>
       </section>
 
       <section className="ledger-panel">
@@ -125,18 +128,13 @@ export default function PlannedExpenses() {
           {calendar && <strong>Expected in: {money.format(calendar.expectedIn)} · Expected out: {money.format(calendar.expectedOut)}{calendar.truncated ? ' · (list truncated — more occurrences beyond the cap)' : ''}</strong>}
         </div>
         {!calendar?.events?.length && <EmptyState message="Nothing due this month." />}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
-          {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(day => {
-            const items = cellFor(day);
-            if (!items.length) return null;
-            return <div key={day} className="ledger-panel" style={{ padding: 10 }}>
-              <strong>{`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`}</strong>
-              {items.map((event, index) => <div key={index}>
-                <small>{KIND_LABELS[event.kind] || event.kind}: {event.title}{event.amount != null ? ` · ${money.format(event.amount)}` : ''}</small>
-              </div>)}
-            </div>;
-          })}
-        </div>
+        <RecordList rows={calendar?.events} label="events" text={e => [e.title, KIND_LABELS[e.kind]]}
+          date={e => e.date} group={e => KIND_LABELS[e.kind] || e.kind} amount={e => e.amount}>
+          {page => page.map(event => <div className="ledger-row" key={[event.kind, event.refId, event.date].join('-')}>
+            <span><strong>{event.title}</strong><small>{event.date} · {KIND_LABELS[event.kind] || event.kind}</small></span>
+            <strong>{event.amount != null && money.format(event.amount)}</strong>
+          </div>)}
+        </RecordList>
       </section>
     </>}
 

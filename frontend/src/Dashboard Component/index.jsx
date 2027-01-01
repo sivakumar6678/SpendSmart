@@ -5,7 +5,7 @@ import { Alert, Badge, BottomNavigation, BottomNavigationAction, Button, Drawer,
 import {
   Add, AccountBalanceWalletOutlined, ArrowDownward, ArrowUpward, CategoryOutlined, DateRangeOutlined, EmojiEventsOutlined,
   FlagOutlined, InsightsOutlined, Logout, Menu as MenuIcon, MoreHoriz, NotificationsOutlined, PersonOutline,
-  PieChartOutline, ReceiptLongOutlined, SavingsOutlined, SpaceDashboardOutlined,
+  SchoolOutlined, PieChartOutline, ReceiptLongOutlined, SavingsOutlined, SpaceDashboardOutlined,
 } from '@mui/icons-material';
 import { AppProvider } from './context/AppContext';
 import LoadingIndicator from './components/common/LoadingIndicator';
@@ -15,6 +15,7 @@ import ExpenseForm from './Expense';
 import ProfileSection from './components/ProfileSection';
 import EditProfileSection from './components/EditProfileSection';
 import LogoutSection from './components/LogoutSection';
+const Tutorial = lazy(() => import('./workspace/Tutorial'));
 const Schedules = lazy(() => import('./workspace/Schedules'));
 const IncomeAllocation = lazy(() => import('./workspace/IncomeAllocation'));
 const PlannedExpenses = lazy(() => import('./workspace/PlannedExpenses'));
@@ -48,7 +49,7 @@ const groups = [
     ['achievements', 'Achievements', EmojiEventsOutlined], ['analytics', 'Analytics', InsightsOutlined],
   ] },
   { label: 'Account', items: [
-    ['notifications', 'Notifications', NotificationsOutlined], ['profile', 'Profile', PersonOutline], ['settings', 'Settings', MenuIcon], ['logout', 'Sign out', Logout],
+    ['tutorial', 'Tutorial', SchoolOutlined], ['notifications', 'Notifications', NotificationsOutlined], ['profile', 'Profile', PersonOutline], ['settings', 'Settings', MenuIcon], ['logout', 'Sign out', Logout],
   ] },
 ];
 
@@ -66,7 +67,7 @@ const mobileShortcuts = [
 function DashboardContent({ features, setFeatures }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { userData, loading, error, unreadNotifications, refreshData } = useAppContext();
+  const { userData, loading, error, unreadNotifications } = useAppContext();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [entryMenu, setEntryMenu] = useState(null);
   const [menuPath, setMenuPath] = useState('');
@@ -93,6 +94,10 @@ function DashboardContent({ features, setFeatures }) {
         <IconButton className="ledger-mobile-toggle" aria-label="Open navigation" onClick={() => setMobileOpen(true)}><MenuIcon /></IconButton>
         <span className="ledger-topbar-title"><FlagOutlined fontSize="small" /> Personal finances</span>
         <div className="ledger-topbar-actions">
+          <IconButton component={NavLink} aria-label="Tutorial for this section" title="Tutorial for this section"
+            to={pathname.endsWith('/tutorial') ? '/dashboard/tutorial' : '/dashboard/tutorial?topic=' + (pathname.split('/')[2] || 'overview')}>
+            <SchoolOutlined />
+          </IconButton>
           <IconButton component={NavLink} to="/dashboard/notifications" aria-label="Notifications">
             <Badge color="error" badgeContent={unreadNotifications}><NotificationsOutlined /></Badge>
           </IconButton>
@@ -111,11 +116,12 @@ function DashboardContent({ features, setFeatures }) {
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         <Suspense fallback={<LoadingIndicator label="Loading page" />}><Routes>
           <Route index element={<Overview />} />
+          <Route path="tutorial" element={<Tutorial features={features} />} />
           <Route path="settings" element={<Features features={features} onChange={setFeatures} />} />
           <Route path="accounts" element={<Accounts />} />
           <Route path="history" element={<History />} />
-          <Route path="income" element={<IncomeForm onSuccess={refreshData} />} />
-          <Route path="expenses" element={<ExpenseForm onSuccess={refreshData} />} />
+          <Route path="income" element={<IncomeForm />} />
+          <Route path="expenses" element={<ExpenseForm />} />
           <Route path="categories" element={features.categories ? <Overview key="categories" view="categories" /> : <Navigate replace to="/dashboard/settings" />} />
           <Route path="allocation" element={features.allocation ? <IncomeAllocation /> : <Navigate replace to="/dashboard/settings" />} />
           <Route path="planned" element={features.planned ? <PlannedExpenses /> : <Navigate replace to="/dashboard/settings" />} />
@@ -128,7 +134,7 @@ function DashboardContent({ features, setFeatures }) {
           <Route path="analytics" element={features.analytics ? <Analytics /> : <Navigate replace to="/dashboard/settings" />} />
           <Route path="notifications" element={<NotificationCenter />} />
           <Route path="profile" element={userData ? <ProfileSection userData={userData} onEditProfile={() => navigate('/dashboard/profile/edit')} /> : loading ? <LoadingIndicator /> : null} />
-          <Route path="profile/edit" element={userData ? <EditProfileSection userData={userData} onUpdateProfile={async () => { await refreshData(); navigate('/dashboard/profile', { replace: true }); }} onCancel={() => navigate('/dashboard/profile')} /> : loading ? <LoadingIndicator /> : null} />
+          <Route path="profile/edit" element={userData ? <EditProfileSection userData={userData} onUpdateProfile={async () => { navigate('/dashboard/profile', { replace: true }); }} onCancel={() => navigate('/dashboard/profile')} /> : loading ? <LoadingIndicator /> : null} />
           <Route path="logout" element={<LogoutSection onCancel={() => navigate('/dashboard')} />} />
           <Route path="*" element={<Navigate replace to="/dashboard" />} />
         </Routes></Suspense>
@@ -150,7 +156,9 @@ function DashboardContent({ features, setFeatures }) {
 
 DashboardContent.propTypes = { features: PropTypes.object.isRequired, setFeatures: PropTypes.func.isRequired };
 
-export default function Dashboard() {
+export default function Dashboard({ owner }) {
   const [features, setFeatures] = useState(readFeatures);
-  return <AppProvider features={features}><DashboardContent features={features} setFeatures={setFeatures} /></AppProvider>;
+  return <AppProvider owner={owner} features={features}><DashboardContent features={features} setFeatures={setFeatures} /></AppProvider>;
 }
+
+Dashboard.propTypes = { owner: PropTypes.string.isRequired };

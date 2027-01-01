@@ -5,17 +5,23 @@ import {
   DialogTitle, IconButton, TextField,
 } from '@mui/material';
 import { BackspaceOutlined, LockOutlined, ShieldOutlined } from '@mui/icons-material';
-import { clearPin, pinConfigured, setPin, verifyPin } from '../../pinLock';
+import { INACTIVITY_TIMEOUT_MS, clearUnlock, clearPin, isPinUnlocked, markPinUnlocked, pinConfigured, setPin, verifyPin } from '../../pinLock';
 import { apiService } from '../../services/api';
 import './PinGate.css';
 
 // Phase 6: optional browser PIN lock gate. When no PIN is configured the
-// gate passes through immediately. Unlock state is memory-only and is
-// cleared on reload or after five minutes without activity.
-const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
+// gate passes through immediately. Unlock state lasts for this tab and
+// is cleared after five minutes without activity.
 
-export default function PinGate({ children }) {
-  const [unlocked, setUnlocked] = useState(() => !pinConfigured());
+
+export default function PinGate({ children, sessionId }) {
+  const [unlocked, setUnlocked] = useState(() => !pinConfigured() || isPinUnlocked(sessionId));
+  const [configured, setConfigured] = useState(pinConfigured);
+  useEffect(() => {
+    const refresh = () => setConfigured(pinConfigured());
+    window.addEventListener('spendsmart:pin-changed', refresh);
+    return () => window.removeEventListener('spendsmart:pin-changed', refresh);
+  }, []);
   const [pin, setPinValue] = useState('');
   const [newPin, setNewPin] = useState('');
   const [error, setError] = useState('');
@@ -24,7 +30,7 @@ export default function PinGate({ children }) {
   const [resetEmail, setResetEmail] = useState('');
   const [resetPassword, setResetPassword] = useState('');
   const [resetError, setResetError] = useState('');
-  const configuring = !pinConfigured();
+  const configuring = !configured;
   const activeValue = configuring ? newPin : pin;
 
   const unlock = async () => {
@@ -57,7 +63,6 @@ export default function PinGate({ children }) {
         password: resetPassword,
       });
       clearPin();
-      sessionStorage.removeItem('spendsmart-pin-unlocked');
       setPinValue('');
       setNewPin('');
       setResetPassword('');
@@ -81,26 +86,24 @@ export default function PinGate({ children }) {
   };
 
   useEffect(() => {
-    if (!unlocked || !pinConfigured()) return undefined;
-
+    if (!unlocked || !configured) return undefined;
+    setPinValue('');
+    setNewPin('');
     let inactivityTimer;
-    let hiddenAt = null;
-    const resetInactivityTimer = () => {
-      window.clearTimeout(inactivityTimer);
-      inactivityTimer = window.setTimeout(() => setUnlocked(false), INACTIVITY_TIMEOUT_MS);
+    let expires = Date.now() + INACTIVITY_TIMEOUT_MS;
+    const lock = () => {
+      clearUnlock();
+      setUnlocked(false);
     };
-
+    const resetInactivityTimer = () => {
+      if (Date.now() >= expires) { lock(); return; }
+      expires = Date.now() + INACTIVITY_TIMEOUT_MS;
+      markPinUnlocked(sessionId);
+      window.clearTimeout(inactivityTimer);
+      inactivityTimer = window.setTimeout(lock, INACTIVITY_TIMEOUT_MS);
+    };
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        hiddenAt = Date.now();
-        window.clearTimeout(inactivityTimer);
-      } else if (hiddenAt !== null && Date.now() - hiddenAt >= INACTIVITY_TIMEOUT_MS) {
-        hiddenAt = null;
-        setUnlocked(false);
-      } else {
-        hiddenAt = null;
-        resetInactivityTimer();
-      }
+      if (!document.hidden && Date.now() >= expires) lock();
     };
 
     const activityEvents = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
@@ -113,10 +116,10 @@ export default function PinGate({ children }) {
       activityEvents.forEach(eventName => window.removeEventListener(eventName, resetInactivityTimer));
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [unlocked]);
+  }, [unlocked, configured, sessionId]);
 
   useEffect(() => {
-    if (unlocked) return undefined;
+    if (unlocked || resetOpen) return undefined;
 
     const handleKeyDown = event => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -151,7 +154,7 @@ export default function PinGate({ children }) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [unlocked, configuring, pin, newPin]);
+  }, [unlocked, configuring, pin, newPin, resetOpen]);
 
   if (unlocked) return children;
 
@@ -252,4 +255,4 @@ export default function PinGate({ children }) {
   );
 }
 
-PinGate.propTypes = { children: PropTypes.node.isRequired };
+PinGate.propTypes = { sessionId: PropTypes.string.isRequired, children: PropTypes.node.isRequired };

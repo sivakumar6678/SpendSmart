@@ -358,12 +358,13 @@ def entry_change_history(kind, entry_id):
     if kind not in ('income', 'expense', 'adjustment') + MOVEMENT_KINDS:
         return jsonify(error='Invalid entry kind'), 400
     user_id = get_jwt_identity()
-    # Phase 7: bounded (newest 200 — per-entry histories are small, but
-    # never unbounded); truncated flag keeps the cap honest.
-    rows = (EntryChange.query.filter_by(user_id=user_id, entry_kind=kind, entry_id=entry_id)
-            .order_by(EntryChange.created_at.desc(), EntryChange.id.desc()).limit(201).all())
-    truncated = len(rows) > 200
-    rows = rows[:200]
+    from routes import apply_pagination
+    query = EntryChange.query.filter_by(user_id=user_id, entry_kind=kind, entry_id=entry_id)
+    try:
+        rows = apply_pagination(query.order_by(EntryChange.created_at.desc(), EntryChange.id.desc())).all()
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    truncated = int(request.args.get('offset', 0)) + len(rows) < query.count()
     return jsonify(items=[dict(
         id=c.id, action=c.action, undoesChangeId=c.undoes_change_id,
         before=json.loads(c.before_json) if c.before_json else None,

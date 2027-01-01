@@ -2,7 +2,7 @@ import PropTypes from 'prop-types';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Stack } from '@mui/material';
 import { Link } from 'react-router-dom';
-import { apiService } from '../../services/api';
+import { useAppContext } from '../context/dashboardContext';
 
 // Checkpoint 1D.1: guided onboarding with skip (APPLICATION_FLOW §01–02).
 // Shown on Overview when the user has no account/wallet yet or has never
@@ -29,28 +29,16 @@ function dismissOnboarding() {
 }
 
 export default function OnboardingPrompt({ onVisibleChange }) {
-  const [show, setShow] = useState(false);
-
-  useEffect(() => {
-    if (onboardingDismissed()) return undefined;
-    let active = true;
-    apiService.get('/accounts')
-      .then(data => {
-        if (active && Array.isArray(data.accounts) && data.accounts.length === 0) {
-          setShow(true);
-          onVisibleChange?.(true);
-        }
-      })
-      .catch(() => { /* Prompt is advisory; silent on fetch failure. */ });
-    return () => { active = false; };
-  }, [onVisibleChange]);
+  const { wallet } = useAppContext();
+  const [dismissed, setDismissed] = useState(onboardingDismissed);
+  const show = !dismissed && wallet?.accounts?.length === 0;
+  useEffect(() => { onVisibleChange?.(show); }, [onVisibleChange, show]);
 
   if (!show) return null;
 
   const dismiss = () => {
     dismissOnboarding();
-    setShow(false);
-    onVisibleChange?.(false);
+    setDismissed(true);
   };
 
   return <Alert severity="info" className="ledger-onboarding"
@@ -61,6 +49,7 @@ export default function OnboardingPrompt({ onVisibleChange }) {
     Start by adding a wallet or bank account with its opening balance, then record income and expenses.
     Optional pages such as budgets and goals can be enabled later in Settings.
     {' '}<Button component={Link} to="/dashboard/accounts" size="small">Add your first account</Button>
+    <Button component={Link} to="/dashboard/tutorial" size="small">Take the tutorial</Button>
   </Alert>;
 }
 

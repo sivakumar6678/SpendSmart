@@ -1,3 +1,5 @@
+import RecordList from './RecordList';
+import { useAppContext } from '../context/dashboardContext';
 import { useEffect, useState } from 'react';
 import PropTypes from 'prop-types';
 import { useSearchParams } from 'react-router-dom';
@@ -7,7 +9,8 @@ import TransactionForm from '../components/Transactions/TransactionForm';
 import { money } from './ledger';
 import LoadingIndicator from '../components/common/LoadingIndicator';
 
-export default function EntryDetails({ type, onChange }) {
+export default function EntryDetails({ type }) {
+  const { revision } = useAppContext();
   const [params, setParams] = useSearchParams();
   const id = params.get('entry');
   const [result, setResult] = useState(null);
@@ -30,11 +33,11 @@ export default function EntryDetails({ type, onChange }) {
     apiService.get(endpoint).then(entry => { if (active) setResult({ id, entry }); })
       .catch(error => { if (active) setResult({ id, error: error.message }); });
     // Checkpoint 2.7: per-entry change history (advisory; silent on failure).
-    apiService.get(`/entries/${type === 'income' ? 'income' : 'expense'}/${id}/changes`)
+    apiService.collection(`/entries/${type === 'income' ? 'income' : 'expense'}/${id}/changes`, 'items')
       .then(feed => { if (active) setHistory(feed.items); })
       .catch(() => { if (active) setHistory([]); });
     return () => { active = false; };
-  }, [endpoint, id, type]);
+  }, [endpoint, id, type, revision]);
 
   const close = () => {
     setConfirming(false);
@@ -51,7 +54,6 @@ export default function EntryDetails({ type, onChange }) {
     try {
       await apiService.delete(endpoint);
       close();
-      await onChange();
     } catch (error) {
       setResult(old => ({ ...old, error: error.message }));
     } finally {
@@ -73,7 +75,6 @@ export default function EntryDetails({ type, onChange }) {
       const amount = new FormData(event.currentTarget).get('refundAmount');
       await apiService.post(`/transactions/${entry.id}/refund`, { amount: String(amount) });
       close();
-      await onChange();
     } catch (error) {
       setResult(old => ({ ...old, error: error.message }));
     } finally {
@@ -81,7 +82,7 @@ export default function EntryDetails({ type, onChange }) {
     }
   };
   if (editing && entry) return <TransactionForm transaction={entry} type={type} open
-    onClose={() => edit(false)} onSaved={() => { close(); onChange(); }} />;
+    onClose={() => edit(false)} onSaved={close} />;
 
   const isRefund = Boolean(entry?.refundOf);
   const canRefund = type === 'expense' && entry && !isRefund;
@@ -102,7 +103,11 @@ export default function EntryDetails({ type, onChange }) {
         {isRefund && <><dt>Type</dt><dd>Refund of expense #{entry.refundOf}</dd></>}
         {entry.notes && <><dt>Notes</dt><dd>{entry.notes}</dd></>}
         {history?.length > 1 && <>
-          <dt>History</dt><dd>{history.map(change => `${change.action}: ${money.format(change.after?.amount ?? change.before?.amount ?? entry.amount)}`).join(' → ')}</dd>
+          <dt>History</dt><dd>
+            <RecordList label="changes" rows={history} text={r => [r.action, r.createdAt]} group={r => r.action} date={r => r.createdAt}>
+              {page => page.map(change => <p key={change.id}>{change.createdAt?.slice(0, 10)} · {change.action} · {money.format(change.after?.amount ?? change.before?.amount ?? entry.amount)}</p>)}
+            </RecordList>
+          </dd>
         </>}
       </dl> : result?.id !== id && <LoadingIndicator label="Loading transaction…" />}
     </DialogContent>
@@ -117,4 +122,4 @@ export default function EntryDetails({ type, onChange }) {
     </DialogActions>
   </Dialog>;
 }
-EntryDetails.propTypes = { type: PropTypes.oneOf(['income', 'expense']).isRequired, onChange: PropTypes.func.isRequired };
+EntryDetails.propTypes = { type: PropTypes.oneOf(['income', 'expense']).isRequired };

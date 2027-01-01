@@ -163,19 +163,18 @@ def tags_for(user_id, model, entry_id):
 def list_categories():
     user_id = get_jwt_identity()
     kind = request.args.get('kind', '')
-    try:
-        User.query.filter_by(id=user_id).with_for_update().first()
-        ensure_seeded(user_id)
-        db.session.commit()
-    except IntegrityError:
-        db.session.rollback()
     query = Category.query.filter_by(user_id=user_id)
     if kind:
         if kind not in ('expense', 'income'):
             return jsonify(error='Invalid category kind'), 400
         query = query.filter_by(kind=kind)
     # Phase 7: bounded — a user's taxonomy is small by nature, cap anyway.
-    rows = query.order_by(Category.kind, Category.parent_id, Category.name).limit(500).all()
+    from routes import apply_pagination
+    try:
+        rows = apply_pagination(query.order_by(Category.kind, Category.parent_id, Category.name,
+                                                Category.id), default_limit=500).all()
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     return jsonify(categories=[_category_view(c) for c in rows])
 
 
@@ -197,7 +196,6 @@ def save_category(category_id):
     parent_id = data.get('parentId')
     try:
         User.query.filter_by(id=user_id).with_for_update().first()
-        ensure_seeded(user_id)
         if parent_id in (None, ''):
             parent_id = None
         elif type(parent_id) is not int:

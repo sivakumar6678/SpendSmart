@@ -1,3 +1,4 @@
+import { changesLedger, publishChange } from './ledgerEvents';
 /**
  * Centralized API Service Layer
  * All API calls go through this service for consistency
@@ -39,19 +40,40 @@ class ApiService {
     }
     if (!response.ok) {
       const error = await response.json().catch(() => ({ error: 'Unknown error occurred' }));
-      throw new Error(error.error || error.message || `HTTP ${response.status}: ${response.statusText}`);
+      const failure = new Error(error.error || error.message || `HTTP ${response.status}: ${response.statusText}`);
+      failure.status = response.status;
+      throw failure;
     }
     return response.json();
   }
 
   // Generic request methods
-  request(endpoint, options = {}) {
+  async request(endpoint, options = {}) {
     const method = options.method || 'GET';
-    return fetch(`${this.baseURL}${endpoint}`, {
+    const response = await fetch(`${this.baseURL}${endpoint}`, {
       ...options,
       credentials: 'include',
       headers: { ...this.getHeaders(!(options.body instanceof FormData), method), ...options.headers },
     });
+    if (response.ok && changesLedger(method, endpoint)) publishChange();
+    return response;
+  }
+
+  // Preserve full option sets for forms and secondary lists. Main ledgers
+  // use server-side filtering and request only their current result page.
+  async collection(endpoint, key) {
+    const separator = endpoint.includes('?') ? '&' : '?';
+    const limit = 200;
+    const rows = [];
+    let first;
+    for (let offset = 0; ; offset += limit) {
+      const result = await this.get(endpoint + separator + new URLSearchParams({ limit, offset }));
+      first ??= result;
+      const batch = result[key];
+      rows.push(...batch);
+      if (batch.length < limit || result.pagination?.hasMore === false) break;
+    }
+    return { ...first, [key]: rows };
   }
 
   async get(endpoint) {
@@ -64,7 +86,9 @@ class ApiService {
       method: 'POST',
       body: JSON.stringify(data),
     });
-    return this.handleResponse(response);
+    const result = await this.handleResponse(response);
+    if (endpoint === '/schedules/process-due' && result.processed > 0) publishChange();
+    return result;
   }
 
   async put(endpoint, data) {
@@ -141,7 +165,7 @@ class ApiService {
 
   // Budget endpoints
   budget = {
-    getAll: () => this.get('/budgets'),
+    getAll: () => this.collection('/budgets?includeActuals=1', 'budgets'),
     add: (data) => this.post('/budgets', data),
     update: (id, data) => this.put(`/budgets/${id}`, data),
     delete: (id) => this.delete(`/budgets/${id}`),
@@ -151,7 +175,7 @@ class ApiService {
 
   // Saving Goals endpoints
   savingGoal = {
-    getAll: () => this.get('/saving-goals'),
+    getAll: () => this.collection('/saving-goals', 'saving_goals'),
     add: (data) => this.post('/saving-goals', data),
     update: (id, data) => this.put(`/saving-goals/${id}`, data),
     delete: (id) => this.delete(`/saving-goals/${id}`),

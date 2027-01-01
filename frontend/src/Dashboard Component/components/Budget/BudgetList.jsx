@@ -1,3 +1,6 @@
+import { Link } from 'react-router-dom';
+import { inclusivePeriodEnd, localDate } from '../../workspace/ledger';
+import RecordList from '../../workspace/RecordList';
 import { useState } from 'react';
 import {
   Alert,
@@ -27,7 +30,7 @@ import BudgetForm from './BudgetForm';
 import DeleteConfirmDialog from '../common/DeleteConfirmDialog';
 
 const BudgetList = () => {
-  const { budgets, budgetAnalysis, deleteBudget, rolloverBudget } = useAppContext();
+  const { wallet, budgets, deleteBudget, rolloverBudget } = useAppContext();
   const [rolloverError, setRolloverError] = useState('');
   const [rollingId, setRollingId] = useState(0);
   const [openForm, setOpenForm] = useState(false);
@@ -87,15 +90,16 @@ const BudgetList = () => {
     setYear(event.target.value);
   };
 
-  // Filter budgets by selected month and year
-  const filteredBudgets = budgets.filter(
-    budget => budget.month === month && budget.year === year
-  );
-
-  // Get budget analysis for each budget
-  const getBudgetAnalysis = (category) => {
-    return budgetAnalysis.find(analysis => analysis.category === (category || 'Total'));
+  // Include custom, weekly and salary windows spanning a month boundary.
+  const start = localDate(new Date(year, month - 1, 1));
+  const end = localDate(new Date(year, month, 1));
+  const accountName = id => {
+    const account = wallet?.accounts.find(item => item.id === id);
+    return account?.kind === 'savings' ? 'Savings (hidden)' : account?.name;
   };
+  const filteredBudgets = budgets.filter(
+    budget => budget.periodStart < end && budget.periodEnd > start
+  );
 
   const months = [
     { value: 1, label: 'January' },
@@ -112,7 +116,7 @@ const BudgetList = () => {
     { value: 12, label: 'December' }
   ];
 
-  const years = Array.from({ length: 11 }, (_, i) => 2020 + i);
+  const years = [...new Set([...budgets.map(b => b.year), ...Array.from({ length: 11 }, (_, i) => new Date().getFullYear() - 5 + i)])].sort((a, b) => a - b);
 
   return (
     <Box>
@@ -180,7 +184,7 @@ const BudgetList = () => {
           </Button>
         </Paper>
       ) : (
-        <TableContainer component={Paper}>
+        <RecordList rows={filteredBudgets} label='budgets' key={[month, year].join('-')} text={b => [b.category || 'Total budget', b.subcategory, b.eventLabel, b.periodKind, accountName(b.accountId)]} group={b => toMinorUnits(b.remaining) < 0n ? 'Over budget' : 'Within budget'} amount={b => b.remaining}>{page => <TableContainer component={Paper}>
           <Table>
             <TableHead>
               <TableRow>
@@ -193,17 +197,23 @@ const BudgetList = () => {
               </TableRow>
             </TableHead>
             <TableBody>
-              {filteredBudgets.map((budget) => {
-                const analysis = getBudgetAnalysis(budget.category);
+              {page.map((budget) => {
+                const filters = new URLSearchParams({
+                  type: budget.accountId ? 'purchases' : 'spending',
+                  start: budget.periodStart, end: inclusivePeriodEnd(budget.periodEnd),
+                });
+                if (budget.accountId) filters.set('accountId', budget.accountId);
+                if (budget.category) filters.set('label', budget.category);
+                if (budget.subcategoryId) filters.set('subcategory', budget.subcategoryId);
                 // AUDIT-R2: keep exact decimal strings for display;
                 // comparisons run on integer minor units.
-                const spent = analysis?.spent ?? '0.00';
-                const carried = budget.carriedFromPrevious ?? analysis?.carriedFromPrevious ?? '0.00';
-                const effective = budget.effectiveAmount ?? analysis?.effectiveLimit ?? budget.amount;
-                const remaining = analysis?.remaining ?? effective;
+                const spent = budget.spent ?? '0.00';
+                const carried = budget.carriedFromPrevious ?? '0.00';
+                const effective = budget.effectiveAmount ?? budget.effectiveLimit ?? budget.amount;
+                const remaining = budget.remaining ?? effective;
                 const hasCarried = toMinorUnits(carried) > 0n;
                 const isOver = toMinorUnits(remaining) < 0n;
-                const percentage = analysis?.percentage || 0;
+                const percentage = budget.percentage || 0;
                 
                 // Determine color based on percentage
                 let progressColor = 'success';
@@ -215,9 +225,13 @@ const BudgetList = () => {
                     <TableCell>{budget.category || 'Total Budget'}
                       {budget.periodKind && budget.periodKind !== 'monthly' ? ` · ${budget.periodKind === 'event' && budget.eventLabel ? budget.eventLabel : budget.periodKind}` : ''}
                       {budget.subcategory ? ` · ${budget.subcategory}` : ''}
-                      {hasCarried ? ` (incl. ${formatMoney(carried)} carried)` : ''}</TableCell>
+                      {hasCarried ? ` (incl. ${formatMoney(carried)} carried)` : ''}
+                      <Typography variant="caption" display="block">
+                        {budget.accountId && accountName(budget.accountId) + ' · '}{budget.periodStart} to {inclusivePeriodEnd(budget.periodEnd)}
+                      </Typography>
+                    </TableCell>
                     <TableCell align="right">{formatMoney(budget.amount)}{hasCarried ? <Typography variant="caption" display="block" color="text.secondary">+ {formatMoney(carried)} carried = {formatMoney(effective)}</Typography> : null}</TableCell>
-                    <TableCell align="right">{formatMoney(spent)}</TableCell>
+                    <TableCell align="right"><Link to={'/dashboard/history?' + filters}>{formatMoney(spent)}</Link></TableCell>
                     <TableCell align="right">
                       <Typography
                         color={isOver ? 'error' : 'inherit'}
@@ -231,7 +245,7 @@ const BudgetList = () => {
                         <Box sx={{ width: '100%', mr: 1 }}>
                           <LinearProgress 
                             variant="determinate" 
-                            value={Math.min(percentage, 100)} 
+                            value={Math.max(0, Math.min(percentage, 100))}
                             color={progressColor}
                             sx={{ height: 10, borderRadius: 5 }}
                           />
@@ -244,7 +258,7 @@ const BudgetList = () => {
                       </Box>
                     </TableCell>
                     <TableCell align="center">
-                      <Button size="small" disabled={remaining <= 0 || rollingId === budget.id}
+                      <Button size="small" disabled={budget.periodKind !== 'monthly' || toMinorUnits(remaining) <= 0n || rollingId === budget.id}
                         onClick={() => handleRollover(budget)}>
                         {rollingId === budget.id ? 'Carrying…' : 'Carry to next month'}
                       </Button>
@@ -264,7 +278,7 @@ const BudgetList = () => {
               })}
             </TableBody>
           </Table>
-        </TableContainer>
+        </TableContainer>}</RecordList>
       )}
 
       {/* Budget Form Dialog */}
