@@ -1,12 +1,4 @@
-// Phase 6 (bounded): browser PIN lock — a local convenience gate only.
-// It is NOT a credential: the HttpOnly session cookie remains the auth
-// boundary. The verifier is SHA-256(salt + PIN) with a random salt in
-// this browser's localStorage; clearing site data
-// removes it. Anyone with devtools + storage access can bypass it —
-// it protects against casual shoulder-surfing, nothing more.
-// Logging out and logging back in preserves this browser PIN. The explicit
-// Settings "Remove PIN" action and PIN reset are the only PIN-removal paths.
-
+// Read-only compatibility for pre-v2.2 browser PINs. All new PINs use the server.
 const KEY = 'spendsmart-pin-verifier';
 
 function readVerifier() {
@@ -26,17 +18,6 @@ async function sha256Hex(text) {
 
 export function pinConfigured() {
   return readVerifier() !== null;
-}
-
-export async function setPin(pin) {
-  if (typeof pin !== 'string' || pin.length < 4 || pin.length > 12 || !/^\d+$/.test(pin)) {
-    throw new Error('PIN must be 4–12 digits');
-  }
-  const salt = [...crypto.getRandomValues(new Uint8Array(16))]
-    .map(b => b.toString(16).padStart(2, '0')).join('');
-  const verifier = await sha256Hex(`${salt}:${pin}`);
-  localStorage.setItem(KEY, JSON.stringify({ salt, verifier }));
-  window.dispatchEvent(new Event('spendsmart:pin-changed'));
 }
 
 export async function verifyPin(pin) {

@@ -15,7 +15,7 @@ summary). Rules:
 from flask import Blueprint, Response, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from accounts import _account_balances, _card_totals, _loan_totals, _statement_cycle
+from accounts import _account_balances, _card_view, _loan_totals, _statement_cycle
 from extensions import db
 from models import (Account, Budget, CreditCard, Income, Loan, LoanRepayment,
                     SavingGoal, Transaction)
@@ -209,13 +209,19 @@ def export_cards():
              .offset(offset).limit(limit).all())
     rows = []
     for c in cards:
-        charges, payments = _card_totals(user_id, c)
+        bill = _card_view(user_id, c)
+        charges, payments = bill['totalCharges'], bill['totalPayments']
         rows.append([c.id, c.name, _money(c.credit_limit), c.statement_day, c.due_day,
                      str(c.min_due_percent) if c.min_due_percent is not None else '5.000',
-                     _money(charges), _money(payments), _money(charges - payments)])
+                     _money(charges), _money(payments), _money(charges - payments),
+                     'Pay Later' if c.pay_later else 'Credit card', bill['billedDate'],
+                     _money(bill['billedAmount']), _money(bill['unbilledAmount']),
+                     _money(bill['minimumDue']), _money(bill['totalDue']), bill['dueDate'], bill['status']])
     return _csv_response('cards.csv',
                          ['id', 'name', 'credit_limit', 'statement_day', 'due_day',
-                          'min_due_percent', 'total_charges', 'total_payments', 'outstanding'], rows)
+                          'min_due_percent', 'total_charges', 'total_payments', 'outstanding',
+                          'type', 'statement_date', 'billed', 'unbilled', 'minimum_remaining',
+                          'total_remaining', 'due_date', 'status'], rows)
 
 
 @exports_bp.get('/exports/loans.csv')
@@ -231,11 +237,12 @@ def export_loans():
              .offset(offset).limit(limit).all())
     rows = []
     for loan in loans:
-        repaid_principal, repaid_interest = _loan_totals(user_id, loan)
+        from datetime import date
+        repaid_principal, repaid_interest = _loan_totals(user_id, loan, date.today())
         rows.append([loan.id, loan.name, loan.direction, _money(loan.principal_amount),
                      str(loan.annual_rate), loan.start_date.isoformat(),
                      _money(repaid_principal), _money(repaid_interest),
-                     _money(loan.principal_amount - repaid_principal),
+                     _money(loan.principal_amount - repaid_principal if loan.start_date <= date.today() else ZERO_MONEY),
                      loan.next_due.isoformat() if loan.next_due else ''])
     return _csv_response('loans.csv',
                          ['id', 'name', 'direction', 'principal_amount', 'annual_rate',

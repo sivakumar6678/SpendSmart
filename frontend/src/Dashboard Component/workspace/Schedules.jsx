@@ -69,16 +69,17 @@ export default function Schedules() {
     {error && !form && !confirm && <Alert severity="error">{error}</Alert>}
     {!data && !error && <LoadingIndicator label="Loading schedules…" />}
     {data && <>
-      <div className="ledger-controls" style={{ marginBottom: 16 }}>
-        <FormControlLabel label="Subscriptions only"
+      <section className="schedule-filter-strip" aria-label="Schedule filters">
+        <div><span>Quick filter</span><strong>{subscriptionsOnly ? 'Subscriptions only' : 'All recurring entries'}</strong></div>
+        <FormControlLabel labelPlacement="start" label="Subscriptions only"
           control={<Switch checked={subscriptionsOnly} onChange={e => setSubscriptionsOnly(e.target.checked)} />} />
-      </div>
+      </section>
       {data.reminderScheduleIds?.length > 0 && <Alert severity="info" sx={{ mb: 2 }}>
         {data.reminderScheduleIds.length} reminder(s) due — record or skip them below. Reminders never record automatically.
       </Alert>}
       <section className="ledger-panel">
       {!data.schedules.length && <EmptyState message="No schedules yet. Add rent, a subscription, or recurring income." />}
-      <RecordList rows={visible} label='schedules' text={s => [s.title, s.label, s.frequency, s.paymentMethod, s.mode, s.kind]} group={s => !s.active ? 'Paused' : s.nextDue <= data.today ? 'Due' : 'Upcoming'} date={s => s.nextDue} amount={s => s.amount}>{page => page.map(item => <div className="ledger-row" key={item.id}>
+      <RecordList rows={visible} label='schedules' text={s => [s.title, s.label, s.frequency, s.paymentMethod, s.mode, s.kind]} group={s => !s.active ? 'Paused' : s.nextDue <= data.today ? 'Due' : 'Upcoming'} filterLabel="Status" date={s => s.nextDue} amount={s => s.amount}>{page => page.map(item => <div className="ledger-row" key={item.id}>
         <span className={`ledger-row-icon ${item.kind}`}>{item.kind === 'income' ? '+' : '−'}</span>
         <span><strong>{item.title}</strong><small>{item.frequency} · {item.nextDue} · {item.mode === 'automatic' ? 'Automatic' : item.mode === 'reminder' ? 'Reminder' : 'Confirm first'} · {item.isSubscription ? 'Subscription · ' : ''}{item.active ? (item.nextDue <= data.today ? 'Due' : 'Upcoming') : 'Paused'}</small><small>{item.label} · {item.paymentMethod}</small></span>
         <strong>{money.format(item.amount)}</strong>

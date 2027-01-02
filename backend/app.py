@@ -1,4 +1,7 @@
 from decimal import Decimal
+from pathlib import Path
+from flask import send_from_directory
+from sqlalchemy.engine import make_url
 
 from flask import Flask, jsonify, request
 from flask.json.provider import DefaultJSONProvider
@@ -45,6 +48,21 @@ def create_app(overrides=None):
         app.config.update(overrides)
     if not app.config['JWT_SECRET_KEY']:
         raise RuntimeError("Set JWT_SECRET_KEY before starting SpendSmart")
+    if app.config['PRODUCTION']:
+        if not app.config['JWT_COOKIE_SECURE'] or len(app.config['JWT_SECRET_KEY']) < 32:
+            raise RuntimeError('Production requires secure cookies and a strong JWT secret of at least 32 characters')
+        from urllib.parse import urlsplit
+        for origin in app.config['CORS_ORIGINS']:
+            url = urlsplit(origin)
+            if (url.scheme != 'https' or not url.hostname or url.username or '*' in origin
+                    or origin != 'https://' + url.netloc):
+                raise RuntimeError('Production CORS origins must be explicit HTTPS origins')
+    uri = app.config['SQLALCHEMY_DATABASE_URI']
+    if uri and make_url(uri).get_backend_name() == 'mysql':
+        # Authentication reads precede the per-user writer lock. Subsequent
+        # reads must see the last committed writer, even after waiting for it.
+        app.config['SQLALCHEMY_ENGINE_OPTIONS'] = dict(
+            app.config['SQLALCHEMY_ENGINE_OPTIONS'], isolation_level='READ COMMITTED')
     app.json = SpendSmartJSONProvider(app)
 
     # Initialize Extensions
@@ -62,13 +80,37 @@ def create_app(overrides=None):
         return jsonify(error="Invalid session. Sign in again."), 401
     
     # Enable CORS
-    CORS(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}}, supports_credentials=True)
+    if app.config['CORS_ORIGINS']:
+        CORS(app, resources={r"/api/.*": {"origins": app.config["CORS_ORIGINS"]}}, supports_credentials=True)
+    if app.config['SERVE_SPA']:
+        dist = Path(app.root_path).parent / 'frontend' / 'dist'
+
+        @app.get('/')
+        @app.get('/index.html')
+        @app.get('/login')
+        @app.get('/dashboard')
+        @app.get('/dashboard/<path:page>')
+        def spa(page=None):
+            return send_from_directory(dist, 'index.html', max_age=0)
+
+        @app.get('/assets/<path:asset>')
+        def assets(asset):
+            return send_from_directory(dist / 'assets', asset)
+
+        @app.get('/<filename>')
+        def public_file(filename):
+            if filename not in {'sw.js', 'manifest.webmanifest', 'robots.txt', 'spendsmart-logo.png', 'vite.svg', 'icon-192.png',
+                                'icon-512.png', 'maskable-512.png', 'apple-touch-icon.png'}:
+                return jsonify(error='Not found'), 404
+            return send_from_directory(dist, filename, max_age=0)
 
     @app.after_request
     def set_response_headers(response):
         response.headers.setdefault('X-Content-Type-Options', 'nosniff')
-        if response.mimetype == 'application/json':
+        if request.path.startswith('/api/') or response.mimetype == 'application/json':
             response.headers.setdefault('Cache-Control', 'no-store')
+        response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+        response.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
         return response
 
     @app.errorhandler(500)
@@ -106,6 +148,10 @@ def create_app(overrides=None):
         except Exception:
             db.session.rollback()
             return jsonify(status='unhealthy', database=False), 503
+        from alembic.script import ScriptDirectory
+        expected = ScriptDirectory(str(Path(app.root_path) / 'migrations')).get_current_head()
+        if not head or head != expected:
+            return jsonify(status='unhealthy', database=True, migrationHead=head), 503
         return jsonify(status='ok', database=True, migrationHead=head), 200
 
     # Register Blueprints
@@ -125,6 +171,8 @@ def create_app(overrides=None):
     app.register_blueprint(imports_bp, url_prefix='/api')
     register_auth_limits(app)
     register_validation(app)
+    from balance_lock import register_balance_lock
+    register_balance_lock(app)
 
     return app
 

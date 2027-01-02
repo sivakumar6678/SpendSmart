@@ -36,7 +36,7 @@ const SavingGoalList = () => {
   const { savingGoals, deleteSavingGoal, revision } = useAppContext();
   // AUDIT-R3: goal amounts are savings — masked until explicitly
   // revealed this visit (same per-visit rule as Accounts/History).
-  const { showSavings, setShowSavings } = useSavingsVisibility();
+  const { showSavings, setShowSavings, savingsPinDialog } = useSavingsVisibility();
   const amount = value => (showSavings ? formatMoney(value) : SAVINGS_MASK);
   const [openForm, setOpenForm] = useState(false);
   const [selectedGoal, setSelectedGoal] = useState(null);
@@ -72,7 +72,8 @@ const SavingGoalList = () => {
       setOpenDeleteDialog(false);
       setGoalToDelete(null);
     } catch (error) {
-      console.error('Error deleting saving goal:', error);
+      setOpenDeleteDialog(false);
+      setCoverageError(error.message);
     }
   };
 
@@ -106,6 +107,7 @@ const SavingGoalList = () => {
 
   return (
     <Box>
+      {savingsPinDialog}
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
         <Typography variant="h5" component="h2">
           Saving Goals

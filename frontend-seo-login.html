@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Sign in to SpendSmart — your personal money journal. Track income, expenses, budgets and savings goals.">
+  <meta name="keywords" content="expense tracker login, personal finance sign in, budget management login">
+  <meta name="author" content="Sivakumar Chandragari">
+
+  <!-- SEO Meta Tags -->
+  <title>SpendSmart Sign In — Personal Money Journal</title>
+  <meta name="theme-color" content="#69508C">
+
+  <!-- Open Graph / Facebook -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="SpendSmart Sign In — Personal Money Journal">
+  <meta property="og:description" content="Sign in to SpendSmart to track income, expenses, budgets and savings goals.">
+  <meta property="og:url" content="https://spendsmart.local/login">
+  <meta property="og:site_name" content="SpendSmart">
+  <meta property="og:image" content="/icon-512.png">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:card" content="summary_large_image">
+
+  <!-- Twitter -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SpendSmart Sign In — Personal Money Journal">
+  <meta name="twitter:description" content="Sign in to SpendSmart to track income, expenses, budgets and savings goals.">
+  <meta name="twitter:image" content="/icon-512.png">
+  <meta name="twitter:creator" content="@sivakumar_csk66">
+  <meta name="twitter:site" content="@SpendSmartApp">
+
+  <!-- Schema.org Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "SpendSmart Sign In",
+    "description": "Sign in to SpendSmart — personal finance tracking application.",
+    "url": "https://spendsmart.local/login",
+    "isPartOf": {
+      "@type": "WebApplication",
+      "name": "SpendSmart",
+      "url": "https://spendsmart.local"
+    }
+  }
+  </script>
+
+  <!-- Web App Manifest -->
+  <link rel="manifest" href="/manifest.webmanifest">
+
+  <!-- CSS -->
+  <style>
+    :root {
+      --primary-color: #69508C;
+      --secondary-color: #47768B;
+      --background-bg: #FAF8F2;
+      --surface-color: #FFFFFF;
+      --text-primary: #30283D;
+      --text-secondary: #665D6E;
+      --accent: #FF6B6B;
+      --success: #48BB78;
+      --warning: #F6C40E;
+      --error: #FF595E;
+
+      --note-peach: #FFDDC1;
+      --note-yellow: #F7E3A9;
+      --note-blue: #CDE8F7;
+      --note-lavender: #E8DFF7;
+      --note-cream: #FFF4CC;
+      --note-grey: #D3D3D3;
+    }
+
+    [data-theme="dark"] {
+      --background-bg: #2D3748;
+      --surface-color: #4A5568;
+      --text-primary: #F7FAFC;
+      --text-secondary: #A0AEC0;
+      --primary-color: #63B3ED;
+      --secondary-color: #818CF8;
+    }
+
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: var(--background-bg);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.6;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Skip link */
+    .skip-link {
+      position: absolute;
+      left: -999px;
+      top: auto;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      padding: 0;
+      white-space: nowrap;
+      z-index: 1000;
+    }
+    .skip-link:focus {
+      position: fixed;
+      left: 20px;
+      top: 20px;
+      width: auto;
+      height: auto;
+      padding: 8px 16px;
+      background: var(--primary-color);
+      color: white;
+      z-index: 1000;
+    }
+
+    /* Focus visible */
+    *:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+
+    /* Auth card */
+    .auth-card {
+      background: var(--surface-color);
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+      padding: 2rem;
+      width: 100%;
+      max-width: 400px;
+      margin: 1rem;
+    }
+
+    /* Form styles */
+    form {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .form-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+
+    label {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    input[type="email"],
+    input[type="password"],
+    input[type="text"] {
+      padding: 0.75rem;
+      border: 1px solid #CBD5E1;
+      border-radius: 6px;
+      font-size: 0.95rem;
+      background: var(--surface-color);
+      color: var(--text-primary);
+      transition: border-color 0.2s ease;
+    }
+
+    input:focus {
+      border-color: var(--primary-color);
+      outline: none;
+    }
+
+    button[type="submit"] {
+      padding: 0.75rem;
+      border: none;
+      border-radius: 6px;
+      background: var(--primary-color);
+      color: white;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+
+    button[type="submit"]:hover {
+      background: var(--secondary-color);
+    }
+
+    button[type="submit"]:disabled {
+      background: #CBD5E1;
+      cursor: not-allowed;
+    }
+
+    /* Links */
+    .link-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.875rem;
+    }
+
+    a {
+      color: var(--primary-color);
+      text-decoration: none;
+    }
+
+    a:hover {
+      color: var(--secondary-color);
+      text-decoration: underline;
+    }
+
+    /* Password visibility toggle */
+    .password-field {
+      position: relative;
+    }
+
+    .password-toggle {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      color: var(--text-secondary);
+      font-size: 0.75rem;
+      padding: 0.25rem 0.5rem;
+    }
+
+    /* Alert */
+    .alert {
+      padding: 0.75rem;
+      border-radius: 6px;
+      font-size: 0.875rem;
+      margin-bottom: 1rem;
+    }
+
+    .alert-error {
+      background: rgba(255, 89, 94, 0.1);
+      color: var(--error);
+      border: 1px solid rgba(255, 89, 94, 0.2);
+    }
+
+    .alert-success {
+      background: rgba(72, 187, 120, 0.1);
+      color: var(--success);
+      border: 1px solid rgba(72, 187, 120, 0.2);
+    }
+
+    /* Reduced motion */
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition-duration: 0s !important;
+        animation-duration: 0s !important;
+        animation-iteration-count: 1 !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Skip to content link -->
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <main id="main-content">
+    <div class="auth-card">
+      <Brand />
+      <form onSubmit={handleSubmit}>
+        <h1>Welcome Back!</h1>
+        <p>Please sign in to continue</p>
+
+        <div class="form-field">
+          <label for="email">Email Address</label>
+          <TextField
+            id="email"
+            fullWidth label="Email Address" name="email" type="email"
+            value={formData.email} onChange={handleChange} margin="normal" required
+            InputProps={{ startAdornment: <InputAdornment position="start"><EmailIcon color="action" /></InputAdornment> }}
+          />
+        </div>
+
+        <div class="form-field password-field">
+          <label for="password">Password</label>
+          <TextField
+            id="password"
+            fullWidth label="Password" name="password" type={showPassword ? "text" : "password"}
+            value={formData.password} onChange={handleChange} margin="normal" required
+            autoComplete="current-password"
+            InputProps={{
+              startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment>,
+              endAdornment: <InputAdornment position="end"><IconButton onClick={() => setShowPassword(!showPassword)}>{showPassword ? <VisibilityOff /> : <Visibility />}</IconButton></InputAdornment>
+            }}
+          />
+          <button type="button" class="password-toggle" onClick={() => setShowPassword(!showPassword)}>
+            {showPassword ? 'Hide' : 'Show'}
+          </button>
+        </div>
+
+        <div class="link-row">
+          <Link component="button" type="button" variant="body2" onClick={() => handleToggleMode('change-password')} underline="hover">
+            Change Password
+          </Link>
+          <Link component="button" type="button" variant="body2" onClick={() => handleToggleMode('recovery')} underline="hover">
+            Forgot Password?
+          </Link>
+        </div>
+
+        <Button type="submit" fullWidth variant="contained" size="large" sx={{ mt: 3, mb: 2 }} disabled={loading}>
+          {loading ? 'Signing In...' : 'Sign In'}
+        </Button>
+
+        <div class="link-row">
+          <Typography variant="body2" color="text.secondary">
+            Don&apos;t have an account? {' '}
+            <Link component="button" type="button" variant="body2" fontWeight="600" onClick={() => handleToggleMode('signup')} underline="hover">
+              Sign Up
+            </Link>
+          </Typography>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <footer class="spend-home-footer">
+    <span>Make room for what matters.</span>
+  </footer>
+</body>
+</html>

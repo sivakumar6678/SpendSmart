@@ -10,6 +10,8 @@ timeout = int(os.environ.get('GUNICORN_TIMEOUT', '120'))
 graceful_timeout = 30
 keepalive = 5
 accesslog = '-'
+# Exclude query strings, referrers and cookies from access logs.
+access_log_format = '%(t)s %(m)s %(U)s %(s)s %(D)s'
 errorlog = '-'
 loglevel = os.environ.get('GUNICORN_LOGLEVEL', 'info')
 # Behind a reverse proxy, the proxy must set X-Forwarded-For and the app

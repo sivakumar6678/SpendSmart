@@ -711,6 +711,7 @@ def add_expense():
         amount = positive_amount(data['amount'])
         date_spent = datetime.strptime(data['date'], '%Y-%m-%d').date()
 
+        User.query.filter_by(id=user_id).with_for_update().first()
         # Create a new expense entry associated with the authenticated user
         # Checkpoint 2.2: trim-normalize labels so aggregates don't fragment.
         expense_entry = Transaction(
@@ -724,10 +725,6 @@ def add_expense():
             other_source=data.get('otherSource', '')
         )
 
-        # Add the expense entry to the database and commit the transaction.
-        # AUDIT-R1: serialize on the user row, then prove pocket capacity
-        # against the projected balance at the expense date.
-        User.query.filter_by(id=user_id).with_for_update().first()
         # Phase 6: offline replay — same key returns the original entry.
         idem_key = _idempotency_key_from(data)
         if idem_key:
@@ -736,7 +733,21 @@ def add_expense():
                 db.session.rollback()
                 return jsonify({'message': 'Expense added successfully!',
                                 'data': {'id': replay_id}, 'idempotentReplay': True}), 200
-        # Phase 2.2: resolve subcategory + tags under the lock.
+        if data.get('cardId') is not None:
+            from models import CreditCard
+            from accounts import _card_totals
+            if expense_entry.account_id is not None or type(data['cardId']) is not int:
+                return jsonify(error='Choose either a card or an account'), 400
+            card = CreditCard.query.filter_by(user_id=user_id, id=data['cardId']).first()
+            if not card:
+                return jsonify(error='Unknown card'), 404
+            charged, paid = _card_totals(user_id, card)
+            if charged - paid + amount > card.credit_limit:
+                return jsonify(error='Purchase exceeds available credit'), 400
+            expense_entry.card_id = card.id
+            expense_entry.payment_method = 'Pay Later' if card.pay_later else 'Credit Card'
+        elif data.get('paymentMethod') in ('Credit Card', 'Pay Later'):
+            return jsonify(error='Choose the card funding this purchase'), 400
         from taxonomy import parse_tag_names, resolve_subcategory, sync_entry_tags
         from models import TransactionTag
         sub_id, _sub_name = resolve_subcategory(
@@ -746,6 +757,9 @@ def add_expense():
         tag_names = parse_tag_names(data.get('tags'))
         db.session.add(expense_entry)
         db.session.flush()
+        if expense_entry.card_id:
+            from accounts import assert_card_capacity
+            assert_card_capacity(user_id, expense_entry.card_id, date_spent)
         sync_entry_tags(user_id, Transaction, TransactionTag, expense_entry.id, tag_names)
         record_change(user_id, 'expense', expense_entry.id, 'create', None,
                       snapshot(expense_entry, 'expense'))
@@ -2032,7 +2046,7 @@ def update_transaction(transaction_id):
             if refunded and data.get('accountId', transaction.account_id) != transaction.account_id:
                 return jsonify(error='Remove refunds before changing the funding account.'), 409
         if transaction.card_id is not None:
-            if data.get('accountId') is not None:
+            if data.get('accountId') not in (None, ''):
                 return jsonify(error='A card purchase cannot also debit an account.'), 400
             if transaction.refund_of is None:
                 from accounts import _card_totals
@@ -2042,6 +2056,24 @@ def update_transaction(transaction_id):
                 if charges - payments - transaction.amount + amount > card.credit_limit:
                     return jsonify(error='This charge exceeds the available credit limit.'), 400
 
+        if 'payment_method' in data:
+            data.setdefault('paymentMethod', data['payment_method'])
+        if data.get('cardId', transaction.card_id) != transaction.card_id:
+            return jsonify(error='Cannot change the linked card'), 409
+        if transaction.card_id:
+            from models import EmiPlan
+            if amount != transaction.amount and EmiPlan.query.filter_by(user_id=user_id, transaction_id=transaction.id).first():
+                return jsonify(error='Cannot resize a purchase with an EMI plan'), 409
+            data['paymentMethod'] = transaction.payment_method
+        elif data.get('paymentMethod') in ('Credit Card', 'Pay Later') and data['paymentMethod'] != transaction.payment_method:
+            return jsonify(error='Use a linked card purchase instead'), 400
+        if transaction.loan_fee_id:
+            from models import Loan
+            linked = Loan.query.filter_by(user_id=user_id, id=transaction.loan_fee_id).first()
+            if (not linked or not data.get('accountId', transaction.account_id)
+                    or date.fromisoformat(data.get('date', transaction.date.isoformat())) < linked.start_date):
+                return jsonify(error='Invalid fee date or account'), 400
+            data['category'], data['paymentMethod'] = 'Loan fees', 'Loan'
         _category = data.get('category', transaction.category)
         old_account = transaction.account_id
         old_date = transaction.date
@@ -2063,6 +2095,8 @@ def update_transaction(transaction_id):
                 data.get('subcategoryId'), data.get('subcategory'))
             transaction.subcategory_id = sub_id
         db.session.flush(objects=[transaction])
+        from accounts import assert_card_capacity
+        assert_card_capacity(user_id, transaction.card_id, transaction.date)
         if 'tags' in data:
             from taxonomy import parse_tag_names, sync_entry_tags
             from models import TransactionTag
@@ -2114,11 +2148,16 @@ def delete_transaction(transaction_id):
         return jsonify(error='This expense has refunds. Delete its refunds first.'), 409
 
     try:
+        from models import EmiPlan
+        from accounts import assert_card_capacity
+        if EmiPlan.query.filter_by(user_id=user_id, transaction_id=transaction.id).first():
+            return jsonify(error='This purchase has an EMI plan'), 409
         _before_delete_txn = snapshot(transaction, 'expense')
         deleted_account, deleted_date = transaction.account_id, transaction.date
         is_refund = transaction.refund_of is not None
         db.session.delete(transaction)
         db.session.flush()
+        assert_card_capacity(user_id, transaction.card_id, transaction.date)
         record_change(user_id, 'expense', transaction_id, 'delete', _before_delete_txn, None)
         # AUDIT-R1: deleting a refund restores spending (lowers balance);
         # deleting an ordinary expense only raises it. Prove capacity
@@ -2187,11 +2226,14 @@ def refund_transaction(transaction_id):
                         tags_for(user_id, Transaction, original.id))
         record_change(user_id, 'expense', refund.id, 'create', None,
                       snapshot(refund, 'expense'))
-        # AUDIT-R1: refund creation lowers the balance; prove capacity at the refund date.
+        # Check the historical balance after applying this credit and current reservations.
         assert_pocket_capacity(user_id, refund.account_id, refund_date)
         db.session.commit()
         return jsonify(id=refund.id, refundOf=refund.refund_of, amount=refund.amount,
                        category=refund.category, date=refund.date.isoformat()), 201
+    except PocketCapacityError as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 409
     except (ValueError, TypeError):
         db.session.rollback()
         return jsonify(error='Enter a positive refund amount and a valid date'), 400
@@ -2497,7 +2539,9 @@ def overview():
             date=adj.date.isoformat(), paymentMethod=None, notes=adj.notes,
             accountKind=account_kinds.get(adj.account_id)))
     recent.sort(key=lambda item: (item['date'], item['id']), reverse=True)
-    return jsonify(openingBalance=opening, income=received, totalIncome=opening + received, expenses=spent,
+    from position import current_position, movements
+    return jsonify(position=current_position(user_id), cashFlow=movements(user_id, start, end, received, spent),
+                   openingBalance=opening, income=received, totalIncome=opening + received, expenses=spent,
                    netBalance=opening + received - spent,
                    incomeSources=breakdown(month_income, Income.source, Income.amount, 'income', INTEREST_LABEL),
                    categories=breakdown(month_expenses, Transaction.category, expense_amount(), 'expense', INTEREST_LABEL),

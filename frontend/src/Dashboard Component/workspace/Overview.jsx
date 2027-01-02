@@ -29,7 +29,7 @@ Breakdown.propTypes = { period: PropTypes.object.isRequired, title: PropTypes.st
 export default function Overview({ view = 'overview' }) {
   const { revision, wallet } = useAppContext();
   // AUDIT-R3: savings-linked recent rows masked until revealed this visit.
-  const { showSavings, setShowSavings, masked } = useSavingsVisibility();
+  const { showSavings, setShowSavings, savingsPinDialog, masked } = useSavingsVisibility();
   const report = view === 'report';
   const showOverview = view === 'overview';
   const showCategories = view === 'categories';
@@ -78,6 +78,7 @@ export default function Overview({ view = 'overview' }) {
   };
 
   return <>
+    {savingsPinDialog}
     {showOverview && <section className="ledger-journal-intro" aria-labelledby="journal-title">
       <div><span className="ledger-journal-kicker">YOUR PERSONAL MONEY JOURNAL</span><h2 id="journal-title">Small spends. <em>Big picture.</em></h2><p>A place for every rupee, and a clearer view of your month.</p>
         <div className="ledger-controls"><Button component={Link} to="/dashboard/income?new=1" variant="contained">Add income</Button><Button component={Link} to="/dashboard/expenses?new=1" variant="outlined">Add expense</Button></div>
@@ -112,8 +113,20 @@ export default function Overview({ view = 'overview' }) {
           <p>{wallet?.error || (wallet?.accounts?.length ? 'Today · excludes savings and reservations' : 'View or add accounts')} <East fontSize="inherit" /></p>
         </Link>}
       </div>}
-      <CategoryCharts period={range} incomeSources={data.incomeSources} categories={data.categories} />
-      {!showCategories && <div className="ledger-columns">
+      {showOverview && <div className="ledger-columns">
+        <section className="ledger-panel"><h2>Debt today</h2><strong>{money.format(data.position.debt)}</strong>
+          <p>Card balances, Pay Later and outstanding borrowed principal</p>
+          <Button component={Link} to="/dashboard/accounts?view=cards">Cards &amp; Pay Later</Button>
+          <Button component={Link} to="/dashboard/accounts?view=loans">Loans</Button>
+        </section>
+        <section className="ledger-panel"><h2>Bills and plans · next 30 days</h2>
+          {!data.position.bills.length && <p>No upcoming bills recorded.</p>}
+          {data.position.bills.slice(0, 5).map((bill, index) => <div className="ledger-row" key={index}><span>{bill.title}<small>{bill.date}</small></span><strong>{money.format(bill.amount)}</strong></div>)}
+          <Button component={Link} to="/dashboard/planned?view=calendar">Open calendar</Button>
+        </section>
+      </div>}
+      {!showOverview && <CategoryCharts period={range} incomeSources={data.incomeSources} categories={data.categories} />}
+      {report && <div className="ledger-columns">
         <Breakdown period={range} title="Spending by payment method" items={data.paymentMethods} total={data.expenses} />
       </div>}
       {showOverview && <section className="ledger-panel">

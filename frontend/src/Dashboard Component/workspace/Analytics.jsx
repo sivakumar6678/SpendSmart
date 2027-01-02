@@ -157,7 +157,7 @@ export default function Analytics() {
           masked unless savings figures are included above. */}
       <span>
         {['transactions', 'income', 'budgets', 'goals', 'cards', 'loans', 'accounts'].map(domain => (
-          <Button key={domain} size="small" href={`/api/exports/${domain}.csv?includeSavings=${includeSavings ? '1' : '0'}`}>
+          <Button key={domain} size="small" onClick={() => apiService.download(`/exports/${domain}.csv?includeSavings=${includeSavings ? '1' : '0'}`, domain + '.csv').catch(e => setError(e.message))}>
             {domain} CSV
           </Button>
         ))}
@@ -191,7 +191,22 @@ export default function Analytics() {
       </div>
 
       <div className="ledger-columns">
-        <BreakdownTable title="Expenses by category" rows={data.categories} history={transactions('spending', 'label')}
+        <section className="ledger-panel"><h2>Cash movement</h2>
+          <strong>{money.format(data.cashFlow.net)} net</strong>
+          <p>In {money.format(data.cashFlow.inflow)} · Out {money.format(data.cashFlow.outflow)}</p>
+          <p>Includes card payments of {money.format(data.cashFlow.cardPayments)} and loan principal paid of {money.format(data.cashFlow.principalRepaid)}. Transfers cancel out.</p>
+          <p>Separate balance adjustments {money.format(data.cashFlow.adjustments)}</p>
+        </section>
+        <section className="ledger-panel"><h2>Debt movement</h2>
+          <strong>{money.format(data.cashFlow.debtChange)} change</strong>
+          <p>Opening {money.format(data.openingDebt)} · Closing {money.format(data.netWorth.liabilities)}</p>
+          <p>New borrowing {money.format(data.cashFlow.borrowed)} · Net card charges {money.format(data.cashFlow.cardCharges)}</p>
+        </section>
+        {data.budgets.length > 0 && <section className="ledger-panel"><h2>Budget performance</h2>
+          <p>Full budget windows overlapping this period</p>
+          <RecordList label="budgets" rows={data.budgets} text={r => [r.category, r.eventLabel]} amount={r => r.spent}>{page => page.map(r => <div key={r.id} className="ledger-row"><span>{r.eventLabel || r.category || 'Total'} {r.subcategory}<small>{r.periodStart} – {inclusivePeriodEnd(r.periodEnd)}</small></span><strong>{money.format(r.spent)} / {money.format(r.effectiveAmount)}</strong></div>)}</RecordList>
+        </section>}
+        <BreakdownTable title="Expenses by category"  rows={data.categories} history={transactions('spending', 'label')}
           onPick={row => setDrillCategory(prev => prev === row.label ? null : row.label)} />
         <BreakdownTable title="Income by source" rows={data.incomeSources} history={transactions('earnings', 'label')}
           onPick={row => setDrillSource(prev => prev === row.label ? null : row.label)} />

@@ -1,17 +1,20 @@
 import { useAppContext } from '../context/dashboardContext';
 import EntryDetails from '../workspace/EntryDetails';
 import AccountSelect from '../workspace/AccountSelect';
-import { useSearchParams } from 'react-router-dom';
+import { readFeatures } from '../workspace/featurePreferences';
+import { Link, useSearchParams } from 'react-router-dom';
 import AdvancedFilters from '../components/Transactions/AdvancedFilters';
 import { apiService } from '../../services/api.js';
 import { formatMoney } from '../workspace/money';
 import { expenseCategories, withCustomOptions } from '../utils/categoryOptions';
 import TagInput from '../workspace/TagInput';
 import { useTaxonomy } from '../workspace/useTaxonomy';
+import CustomCategoryDialog from '../workspace/CustomCategoryDialog';
 import { createWithOfflineFallback, newIdempotencyKey } from '../../offlineQueue';
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
     TextField,
+    Autocomplete,
     Button,
     MenuItem,
     Typography,
@@ -34,7 +37,7 @@ import {
 import {
     Add as AddIcon,
     Clear as ClearIcon,
-    MoneyOff as ExpenseIcon,
+    CalendarMonthOutlined,
     Edit as EditIcon,
     Delete as DeleteIcon
 } from '@mui/icons-material';
@@ -55,7 +58,8 @@ const ExpenseForm = () => {
         setParams(next);
     };
 
-    const { topLevel, subcategoriesOf, tags: knownTags } = useTaxonomy('expense');
+    const { topLevel, subcategoriesOf, tags: knownTags, reload: reloadTaxonomy } = useTaxonomy('expense');
+    const [customCategoryOpen, setCustomCategoryOpen] = useState(false);
     const [expense, setExpense] = useState({
         category: "",
         amount: "",
@@ -80,9 +84,18 @@ const ExpenseForm = () => {
     const [resetKey, setResetKey] = useState(0);
     const requestId = useRef(0);
 
+    const [cards, setCards] = useState([]);
+    const onCredit = ['Credit Card', 'Pay Later'].includes(expense.paymentMethod);
+    useEffect(() => {
+        let active = true;
+        apiService.get('/credit-cards').then(result => { if (active) setCards(result.cards); })
+            .catch(error => { if (active) { setMessage(error.message); setSeverity('error'); } });
+        return () => { active = false; };
+    }, [revision]);
+
     const handleChange = (e) => {
         const { name, value } = e.target;
-        setExpense({ ...expense, [name]: value });
+        setExpense({ ...expense, [name]: value, ...(name === 'paymentMethod' ? { cardId: undefined, accountId: undefined } : {}) });
     };
 
     const handleSubmit = async (e) => {
@@ -148,58 +161,52 @@ const ExpenseForm = () => {
 
     return (
         <Box>
+            <CustomCategoryDialog kind="expense" open={customCategoryOpen}
+                onClose={() => setCustomCategoryOpen(false)}
+                onCreated={category => {
+                    setExpense(prev => ({ ...prev, category, subcategoryId: '' }));
+                    reloadTaxonomy();
+                }} />
+            <header className="history-header">
+                <div><h1>Expenses</h1><p>Review purchases, refunds and recorded spending.</p></div>
+                <div className="ledger-controls">
+                    {readFeatures().planned && <Button component={Link} to="/dashboard/planned" startIcon={<CalendarMonthOutlined />}>
+                        Plans &amp; calendar
+                    </Button>}
+                    <Button variant="contained" startIcon={showForm ? <ClearIcon /> : <AddIcon />}
+                        onClick={() => setShowForm(!showForm)} disabled={loading}>
+                        {showForm ? 'Cancel' : 'Add expense'}
+                    </Button>
+                </div>
+            </header>
+            <dl className="planning-totals expense-totals">
+                <div><dt>This month</dt><dd>{formatMoney(totalMonthlyExpense)}</dd></div>
+                <div><dt>All time</dt><dd>{formatMoney(totalAllTimeExpense)}</dd></div>
+            </dl>
             <Grid container spacing={3}>
-                <Grid item xs={12} sm={6}>
-                    <Card sx={{ bgcolor: 'error.main', color: 'error.contrastText' }}>
-                        <CardContent sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <Box>
-                                <Typography variant="h6">Total Expenses (All Time)</Typography>
-                                <Typography variant="h3" fontWeight="bold">
-                                    {formatMoney(totalAllTimeExpense)}
-                                </Typography>
-                            </Box>
-                            <ExpenseIcon sx={{ fontSize: 60, opacity: 0.8 }} />
-                        </CardContent>
-                    </Card>
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                    <Card sx={{ bgcolor: 'error.light', color: 'error.contrastText' }}>
-                        <CardContent sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <Box>
-                                <Typography variant="h6">This Month&apos;s Expenses</Typography>
-                                <Typography variant="h3" fontWeight="bold">
-                                    {formatMoney(totalMonthlyExpense)}
-                                </Typography>
-                            </Box>
-                            <ExpenseIcon sx={{ fontSize: 60, opacity: 0.8 }} />
-                        </CardContent>
-                    </Card>
-                </Grid>
-
-                <Grid item xs={12}>
+                <Grid item xs={12} sx={{ minWidth: 0 }}>
                     <Card>
                         <CardContent>
-                            <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-                                <Typography variant="h6">Expense Transactions</Typography>
-                                <Button
-                                    variant="contained"
-                                    startIcon={showForm ? <ClearIcon /> : <AddIcon />}
-                                    onClick={() => setShowForm(!showForm)}
-                                    color={showForm ? "secondary" : "primary"}
-                                >
-                                    {showForm ? 'Cancel' : 'Add New Expense'}
-                                </Button>
-                            </Box>
-
+                            <Typography component="h2" variant="h6" gutterBottom>
+                                {showForm ? 'Record an expense' : 'Expense transactions'}
+                            </Typography>
                             <Collapse in={showForm}>
                                 <Box component="form" onSubmit={handleSubmit} sx={{ mb: 4, p: 2, bgcolor: 'background.default', borderRadius: 2 }}>
                                     <Grid container spacing={2}>
                                         <Grid item xs={12} md={6}>
-                                            <TextField select fullWidth label="Category" name="category" value={expense.category} onChange={e => { handleChange(e); setExpense(prev => ({ ...prev, subcategoryId: "" })); }} required>
-                                                {withCustomOptions(expenseCategories, expense.category).map(opt => (
-                                                    <MenuItem key={opt} value={opt}>{opt}</MenuItem>
-                                                ))}
-                                            </TextField>
+                                            <Autocomplete
+                                                freeSolo
+                                                fullWidth
+                                                options={withCustomOptions(expenseCategories, ...topLevel.map(item => item.name), expense.category)}
+                                                value={expense.category}
+                                                onChange={(_event, category) => setExpense(prev => ({ ...prev, category: category || '', subcategoryId: '' }))}
+                                                onInputChange={(_event, category) => setExpense(prev => ({ ...prev, category }))}
+                                                renderInput={props => <TextField {...props} required label="Category"
+                                                    helperText="Choose an existing category or type a custom one." />}
+                                            />
+                                            <Button size="small" sx={{ mt: 0.5 }} onClick={() => setCustomCategoryOpen(true)}>
+                                                + Add custom category
+                                            </Button>
                                         </Grid>
                                         <Grid item xs={12} md={6}>
                                             <TextField select fullWidth label="Subcategory (optional)" name="subcategoryId" value={expense.subcategoryId} onChange={handleChange}>
@@ -221,11 +228,13 @@ const ExpenseForm = () => {
                                         </Grid>
                                         <Grid item xs={12} md={6}>
                                             <TextField select fullWidth label="Payment Method" name="paymentMethod" value={expense.paymentMethod} onChange={handleChange}>
-                                                {["Cash", "Card", "UPI", "Bank Transfer"].map(opt => <MenuItem key={opt} value={opt}>{opt}</MenuItem>)}
+                                                {["Cash", "Card", "Credit Card", "Pay Later", "UPI", "Bank Transfer"].map(opt => <MenuItem key={opt} value={opt}>{opt === 'Card' ? 'Debit card' : opt}</MenuItem>)}
                                             </TextField>
                                         </Grid>
                                         <Grid item xs={12} sm={6}>
-                                            <AccountSelect value={expense.accountId} onChange={handleChange} />
+                                            {onCredit ? <TextField select fullWidth required label="Charge to" name="cardId" value={expense.cardId ?? ''} onChange={handleChange} helperText="Manage credit and Pay Later in Accounts">
+                                                {cards.filter(card => card.payLater === (expense.paymentMethod === 'Pay Later')).map(card => <MenuItem key={card.id} value={card.id}>{card.name}</MenuItem>)}
+                                            </TextField> : <AccountSelect value={expense.accountId} onChange={handleChange} />}
                                         </Grid>
                                         <Grid item xs={12}>
                                             <TextField fullWidth label="Notes" name="notes" value={expense.notes} onChange={handleChange} multiline rows={2} />

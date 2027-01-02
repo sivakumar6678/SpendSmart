@@ -4,7 +4,20 @@ import { apiService } from '../services/api';
 import { Link } from 'react-router-dom';
 import { East, AccountBalanceWalletOutlined, PieChartOutline, SavingsOutlined } from '@mui/icons-material';
 import Brand from '../Brand';
+import SEO from '../components/SEO';
 import './Home.css';
+
+/* SEO: Schema.org structured data for the landing page so search engines
+   can index the application's purpose, category and rating directly. */
+const SEO_SCHEMA = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "SpendSmart",
+  "description": "Personal finance tracking — accounts, budgets, goals, cards and loans.",
+  "applicationCategory": "FinancialApplication",
+  "operatingSystem": "Web",
+  "author": { "@type": "Organization", "name": "SpendSmart" }
+};
 
 export default function HomeComponent() {
   const [signedIn, setSignedIn] = useState(false);
@@ -14,13 +27,26 @@ export default function HomeComponent() {
       .catch(() => { if (active) setSignedIn(false); });
     return () => { active = false; };
   }, []);
+  const FAQ_SCHEMA = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      { "@type": "Question", "name": "Does SpendSmart connect to my bank?", "acceptedAnswer": { "@type": "Answer", "text": "No. Accounts organize manually entered records. SpendSmart does not move money or process payments." } },
+      { "@type": "Question", "name": "Are recurring expenses recorded automatically?", "acceptedAnswer": { "@type": "Answer", "text": "No. You review each due entry and choose Record or Skip. Schedules can be paused and resumed." } },
+      { "@type": "Question", "name": "Can I change a transaction later?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Existing income and expense entries can be edited or deleted, and totals update." } },
+    ],
+  };
+
   return <div className="spend-home">
+    <SEO title="SpendSmart — Personal Finance, Budgeting and Savings" description="Track income and expenses, organize accounts, plan bills and budgets, and build savings goals with SpendSmart." keywords="expense tracker, personal finance, budgeting, savings goals, bill planner, account manager" schema={{ "@graph": [SEO_SCHEMA, FAQ_SCHEMA] }} />
+    {/* SEO/A11y: skip-to-content link for keyboard users */}
+    <a href="#main-content" className="spend-skip-link">Skip to main content</a>
     <header className="spend-home-nav">
       <Brand />
       <span className="spend-home-nav-caption">THE EVERYDAY MONEY COMPANION</span>
       <Button component={Link} to={signedIn ? '/dashboard' : '/login'} variant="outlined">{signedIn ? 'Dashboard' : 'Sign in'}</Button>
     </header>
-    <main>
+    <main id="main-content">
       <div className="spend-home-hero">
         <div>
           <span className="spend-home-eyebrow">YOUR PERSONAL MONEY JOURNAL</span>
@@ -48,12 +74,14 @@ export default function HomeComponent() {
           <small>ILLUSTRATIVE PREVIEW · YOUR NUMBERS, YOUR STORY</small>
         </div>
       </div>
-      <div className="spend-home-section-title"><span>A place for every rupee.</span><span>TRACK / UNDERSTAND / PLAN</span></div>
-      <div className="spend-home-features">
-        <section><span className="spend-feature-number">01</span><AccountBalanceWalletOutlined /><h2>Accounts and transfers</h2><p>Track cash, banks, wallets and savings together.</p></section>
-        <section><span className="spend-feature-number">02</span><PieChartOutline /><h2>Monthly reports</h2><p>Review category totals and see how you paid.</p></section>
-        <section><span className="spend-feature-number">03</span><SavingsOutlined /><h2>Budgets and savings</h2><p>Set spending limits and track progress toward your goals.</p></section>
-      </div>
+      <section aria-labelledby="features-title">
+        <div className="spend-home-section-title"><span id="features-title">A place for every rupee.</span><span>TRACK / UNDERSTAND / PLAN</span></div>
+        <div className="spend-home-features">
+          <section aria-labelledby="feature-01"><span className="spend-feature-number">01</span><AccountBalanceWalletOutlined /><h2 id="feature-01">Accounts and transfers</h2><p>Track cash, banks, wallets and savings together.</p></section>
+          <section aria-labelledby="feature-02"><span className="spend-feature-number">02</span><PieChartOutline /><h2 id="feature-02">Monthly reports</h2><p>Review category totals and see how you paid.</p></section>
+          <section aria-labelledby="feature-03"><span className="spend-feature-number">03</span><SavingsOutlined /><h2 id="feature-03">Budgets and savings</h2><p>Set spending limits and track progress toward your goals.</p></section>
+        </div>
+      </section>
       <section className="spend-how" aria-labelledby="how-title">
         <div><span className="spend-home-eyebrow">A SIMPLE DAILY HABIT</span><h2 id="how-title">From a small entry<br />to a clearer month.</h2><p>No complicated routine. Start with what you spent today.</p><a href="#home-questions">A few things to know ↗</a></div>
         <ol>

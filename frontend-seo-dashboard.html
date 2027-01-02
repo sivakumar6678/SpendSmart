@@ -1,0 +1,663 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="SpendSmart dashboard — overview of income, expenses, budgets, savings goals and financial insights.">
+  <meta name="keywords" content="expense tracker, personal finance, dashboard, budgeting, savings goals, financial overview">
+  <meta name="author" content="Sivakumar Chandragari">
+
+  <!-- SEO Meta Tags -->
+  <title>SpendSmart Dashboard — Financial Overview</title>
+  <meta name="theme-color" content="#69508C">
+
+  <!-- Open Graph / Facebook -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="SpendSmart Dashboard — Financial Overview">
+  <meta property="og:description" content="Overview of income, expenses, budgets, savings goals and financial insights.">
+  <meta property="og:url" content="https://spendsmart.local/dashboard">
+  <meta property="og:site_name" content="SpendSmart">
+  <meta property="og:image" content="/icon-512.png">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:card" content="summary_large_image">
+
+  <!-- Twitter -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SpendSmart Dashboard — Financial Overview">
+  <meta name="twitter:description" content="Overview of income, expenses, budgets, savings goals and financial insights.">
+  <meta name="twitter:image" content="/icon-512.png">
+  <meta name="twitter:creator" content="@sivakumar_csk66">
+  <meta name="twitter:site" content="@SpendSmartApp">
+
+  <!-- Schema.org Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FinancialService",
+    "name": "SpendSmart Dashboard",
+    "description": "Personal finance dashboard for tracking income, expenses, budgets and savings goals.",
+    "url": "https://spendsmart.local/dashboard",
+    "actionStatus": "http://schema.org/ConfirmAction",
+    "savings": "https://schema.org/Saving",
+    "membershipFee": "0",
+    "serviceOperator": {
+      "@type": "Organization",
+      "name": "Sivakumar Chandragari"
+    },
+    "audit": {
+      "@type": "MedicalObservation",
+      "name": "Dashboard health check",
+      "dateCreated": "2024-01-01"
+    }
+  }
+  </script>
+
+  <!-- Web App Manifest -->
+  <link rel="manifest" href="/manifest.webmanifest">
+
+  <!-- CSS -->
+  <style>
+    :root {
+      --primary-color: #69508C;
+      --secondary-color: #47768B;
+      --background-bg: #FAF8F2;
+      --surface-color: #FFFFFF;
+      --text-primary: #30283D;
+      --text-secondary: #665D6E;
+      --accent: #FF6B6B;
+      --success: #48BB78;
+      --warning: #F6C40E;
+      --error: #FF595E;
+      --card-bg: #FFFFFF;
+
+      --note-peach: #FFDDC1;
+      --note-yellow: #F7E3A9;
+      --note-blue: #CDE8F7;
+      --note-lavender: #E8DFF7;
+      --note-cream: #FFF4CC;
+      --note-grey: #D3D3D3;
+    }
+
+    [data-theme="dark"] {
+      --background-bg: #2D3748;
+      --surface-color: #4A5568;
+      --text-primary: #F7FAFC;
+      --text-secondary: #A0AEC0;
+      --primary-color: #63B3ED;
+      --secondary-color: #818CF8;
+      --card-bg: #4A5568;
+    }
+
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: var(--background-bg);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.6;
+    }
+
+    /* Skip link */
+    .skip-link {
+      position: absolute;
+      left: -999px;
+      top: auto;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      padding: 0;
+      white-space: nowrap;
+      z-index: 1000;
+    }
+    .skip-link:focus {
+      position: fixed;
+      left: 20px;
+      top: 20px;
+      width: auto;
+      height: auto;
+      padding: 8px 16px;
+      background: var(--primary-color);
+      color: white;
+      z-index: 1000;
+    }
+
+    /* Focus visible */
+    *:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+
+    a:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+
+    /* Layout */
+    .page-wrapper {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 0 1rem;
+    }
+
+    /* Header/Topbar */
+    .ledger-topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 1rem 0;
+      margin-bottom: 2rem;
+    }
+
+    .ledger-topbar-title {
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    /* Nav */
+    .ledger-navigation {
+      display: none; /* Hide on desktop, show on mobile */
+    }
+
+    .ledger-nav-group {
+      margin-bottom: 2rem;
+    }
+
+    .ledger-nav-group p {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--text-secondary);
+      margin-bottom: 0.75rem;
+    }
+
+    .ledger-nav-group NavLink {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.5rem 0;
+      color: var(--text-primary);
+      text-decoration: none;
+    }
+
+    .ledger-nav-group .Icon {
+      font-size: 0.875rem;
+    }
+
+    .ledger-nav-group .small {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+
+    /* Main content */
+    .ledger-main {
+      display: grid;
+      grid-template-columns: 250px 1fr;
+      gap: 1rem;
+    }
+
+    @media (max-width: 768px) {
+      .ledger-main {
+        grid-template-columns: 1fr;
+      }
+      .ledger-navigation {
+        display: block;
+        order: -1;
+      }
+    }
+
+    /* Sidebar */
+    .ledger-sidebar {
+      background: var(--surface-color);
+      padding: 1rem;
+      border-radius: 8px;
+      height: fit-content;
+    }
+
+    .ledger-sidebar Brand {
+      display: block;
+      margin-bottom: 1rem;
+    }
+
+    /* Bottom navigation */
+    .ledger-bottom-nav {
+      display: none; /* Hide on desktop, show on mobile */
+      background: var(--surface-color);
+      padding: 0.5rem;
+      border-radius: 8px;
+      margin-top: 1rem;
+    }
+
+    @media (max-width: 768px) {
+      .ledger-bottom-nav {
+        display: block;
+      }
+    }
+
+    .BottomNavigation {
+      display: flex;
+      justify-content: space-around;
+      padding: 0.5rem 0;
+    }
+
+    .BottomNavigation-action {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.25rem;
+      color: var(--text-secondary);
+      text-decoration: none;
+    }
+
+    .BottomNavigation-action.Active,
+    .BottomNavigation-action:hover {
+      color: var(--primary-color);
+    }
+
+    .BottomNavigation-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    /* Content area */
+    .ledger-content {
+      padding: 1rem 0;
+    }
+
+    /* Cards */
+    .card {
+      background: var(--card-bg);
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin-bottom: 1rem;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+
+    .card-title {
+      font-size: 1rem;
+      font-weight: 600;
+      margin-bottom: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .card-title .Icon {
+      font-size: 1.25rem;
+    }
+
+    /* Metric tiles */
+    .metric-tile {
+      background: var(--surface-color);
+      border-radius: 8px;
+      padding: 1rem;
+      text-align: center;
+      transition: box-shadow 0.2s ease;
+    }
+
+    .metric-tile:hover {
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    }
+
+    .metric-value {
+      font-family: 'Roboto Mono', monospace;
+      font-size: 2rem;
+      font-weight: 700;
+      color: var(--primary-color);
+      margin: 0.5rem 0;
+    }
+
+    .metric-label {
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    /* Charts placeholder */
+    .chart-placeholder {
+      background: var(--surface-color);
+      border-radius: 8px;
+      padding: 2rem;
+      text-align: center;
+      color: var(--text-secondary);
+      min-height: 200px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Status badges */
+    .status-badges {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-top: 1rem;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.25rem 0.5rem;
+      border-radius: 12px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .status-badge-income {
+      background: rgba(72, 187, 120, 0.15);
+      color: var(--success);
+    }
+
+    .status-badge-expense {
+      background: rgba(255, 89, 94, 0.15);
+      color: var(--error);
+    }
+
+    .status-badge-budget {
+      background: rgba(246, 196, 14, 0.15);
+      color: var(--warning);
+    }
+
+    /* Tables */
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 1rem;
+      font-size: 0.875rem;
+    }
+
+    .data-table th {
+      padding: 0.75rem 1rem;
+      border-bottom: 2px solid var(--primary-color);
+      color: var(--text-secondary);
+      font-weight: 600;
+      text-align: left;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .data-table td {
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .data-table tr:hover td {
+      background: rgba(105, 80, 140, 0.03);
+    }
+
+    /* Reduced motion */
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition-duration: 0s !important;
+        animation-duration: 0s !important;
+        animation-iteration-count: 1 !important;
+      }
+    }
+
+    /* Accessible links */
+    a {
+      color: var(--primary-color);
+      text-decoration: none;
+    }
+
+    a:hover {
+      color: var(--secondary-color);
+    }
+
+    /* Focus states */
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Skip to content link -->
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <main id="main-content">
+    <header class="ledger-topbar">
+      <span class="ledger-topbar-title">SpendSmart</span>
+      <div>
+        <Button variant="contained" size="small">
+          <IconButton aria-label="Notifications">
+            <Badge color="error" badgeContent={unreadNotifications}><NotificationsOutlined /></Badge>
+          </IconButton>
+        </Button>
+      </div>
+    </header>
+
+    <div class="page-wrapper">
+      <div class="ledger-main">
+        <!-- Sidebar -->
+        <aside class="ledger-sidebar">
+          <Brand to="/dashboard" onClick={() => setMobileOpen(false)} />
+
+          <nav class="ledger-navigation" aria-label="SpendSmart workspace">
+            <div class="ledger-nav-group">
+              <p>Workspace</p>
+              <NavLink to="/dashboard/accounts">
+                <AccountBalanceWalletOutlined fontSize="small" /> Accounts
+              </NavLink>
+              <NavLink to="/dashboard/history">
+                <ReceiptLongOutlined fontSize="small" /> Transactions
+              </NavLink>
+              <NavLink to="/dashboard/income">
+                <ArrowDownward fontSize="small" /> Income
+              </NavLink>
+              <NavLink to="/dashboard/expenses">
+                <ArrowUpward fontSize="small" /> Expenses
+              </NavLink>
+              <NavLink to="/dashboard/categories">
+                <CategoryOutlined fontSize="small" /> Categories
+              </NavLink>
+            </div>
+
+            <div class="ledger-nav-group">
+              <p>Planning</p>
+              <NavLink to="/dashboard/allocation">
+                <SavingsOutlined fontSize="small" /> Income allocation
+              </NavLink>
+              <NavLink to="/dashboard/schedules">
+                <ReceiptLongOutlined fontSize="small" /> Recurring entries
+              </NavLink>
+              <NavLink to="/dashboard/budgets">
+                <PieChartOutline fontSize="small" /> Budgets
+              </NavLink>
+              <NavLink to="/dashboard/goals">
+                <SavingsOutlined fontSize="small" /> Savings goals
+              </NavLink>
+            </div>
+
+            <div class="ledger-nav-group">
+              <p>More</p>
+              <NavLink to="/dashboard/insights">
+                <InsightsOutlined fontSize="small" /> Insights
+              </NavLink>
+              <NavLink to="/dashboard/analytics">
+                <InsightsOutlined fontSize="small" /> Analytics
+              </NavLink>
+            </div>
+          </nav>
+
+          <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} PaperProps={{ className: 'ledger-mobile-nav' }}>
+            <nav aria-label="SpendSmart workspace">{nav}</Drawer>
+        </aside>
+
+        <main class="ledger-content">
+          <header class="ledger-topbar">
+            <IconButton className="ledger-mobile-toggle" aria-label="Open navigation" onClick={() => setMobileOpen(true)}>
+              <MenuIcon />
+            </IconButton>
+            <span className="ledger-topbar-title"><FlagOutlined fontSize="small" /> Personal finances</span>
+          </header>
+
+          <!-- Metric Tiles Row -->
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; margin-bottom: 2rem;">
+            <div class="metric-tile">
+              <div class="metric-value">₹24,680</div>
+              <div class="metric-label">Money left this month</div>
+            </div>
+            <div class="metric-tile status-badges">
+              <span class="status-badge status-badge-income">₹42,000 Income</span>
+              <span class="status-badge status-badge-expense">₹17,320 Expenses</span>
+            </div>
+            <div class="metric-tile">
+              <div class="metric-value">85%</div>
+              <div class="metric-label">Budget utilization</div>
+            </div>
+          </div>
+
+          <!-- Income & Expense Cards -->
+          <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 2rem; margin-bottom: 2rem;">
+            <!-- Left: Recent Transactions & Charts -->
+            <div>
+              <div class="card">
+                <div class="card-title">
+                  <Icon><AccountBalanceWalletOutlined /></Icon>
+                  <span>Recent Activity</span>
+                </div>
+                <div class="chart-placeholder">
+                  <span>Income/Expense chart</span>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-title">
+                  <Icon><PieChartOutline /></Icon>
+                  <span>Category Breakdown</span>
+                </div>
+                <div class="chart-placeholder">
+                  <span>Category distribution</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Summary & Actions -->
+            <div>
+              <div class="card">
+                <div class="card-title">
+                  <Icon><SavingsOutlined /></Icon>
+                  <span>Savings Goal Progress</span>
+                </div>
+                <div class="metric-tile">
+                  <div class="metric-value">₹15,000</div>
+                  <div class="metric-label">Target amount</div>
+                </div>
+                <div class="metric-tile">
+                  <div class="metric-value">₹8,500</div>
+                  <div class="metric-label">Current saved</div>
+                </div>
+                <div class="metric-tile">
+                  <div class="metric-value">57%</div>
+                  <div class="metric-label">Goal progress</div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-title">
+                  <Icon><CalendarOutline /></Icon>
+                  <span>Upcoming Recurring</span>
+                </div>
+                <ul style="padding-left: 1rem; color: var(--text-secondary); font-size: 0.875rem;">
+                  <li>Weekly: ₹500 — Due: Yesterday</li>
+                  <li>Monthly: ₹2,000 — Due: 02/15</li>
+                  <li>Yearly: ₹15,000 — Due: 12/31</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <!-- Data Tables -->
+          <section style="margin-top: 2rem;">
+            <h2 style="font-size: 1.25rem; font-weight: 600; margin-bottom: 1rem;">Monthly Summary</h2>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th>Income</th>
+                  <th>Expenses</th>
+                  <th>Net</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Salary</td>
+                  <td>₹45,000</td>
+                  <td>₹0</td>
+                  <td>₹45,000</td>
+                </tr>
+                <tr>
+                  <td>Freelance</td>
+                  <td>₹8,000</td>
+                  <td>₹0</td>
+                  <td>₹8,000</td>
+                </tr>
+                <tr>
+                  <td>Food & Dining</td>
+                  <td>₹0</td>
+                  <td>₹6,500</td>
+                  <td>₹-6,500</td>
+                </tr>
+                <tr>
+                  <td>Transport</td>
+                  <td>₹0</td>
+                  <td>₹2,800</td>
+                  <td>₹-2,800</td>
+                </tr>
+                <tr>
+                  <td>Shopping</td>
+                  <td>₹0</td>
+                  <td>₹4,200</td>
+                  <td>₹-4,200</td>
+                </tr>
+                <tr>
+                  <td>Entertainment</td>
+                  <td>₹0</td>
+                  <td>₹2,100</td>
+                  <td>₹-2,100</td>
+                </tr>
+                <tr>
+                  <td>Savings</td>
+                  <td>₹0</td>
+                  <td>₹5,000</td>
+                  <td>₹-5,000</td>
+                </tr>
+                <tr>
+                  <td><strong>Total</strong></td>
+                  <td><strong>₹53,000</strong></td>
+                  <td><strong>₹20,600</strong></td>
+                  <td><strong>₹32,400</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <footer style="margin-top: 2rem; padding-top: 2rem; border-top: 1px solid #e2e8f0; color: var(--text-secondary);">
+      <div style="max-width: 1400px; margin: 0 auto; padding: 0 1rem;">
+        <p>&copy; {new Date().getFullYear()} SIVA KUMAR. All rights reserved.</p>
+        <div style="margin-top: 1rem; font-size: 0.875rem;">
+          <a href="https://www.linkedin.com/in/sivakumar-chandragari" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+          <span>·</span>
+          <a href="https://github.com/sivakumar6678" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>

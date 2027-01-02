@@ -22,7 +22,7 @@ from sqlalchemy import text
 
 from extensions import db
 
-LIMITS = {'api.login': 20, 'api.signup': 10, 'api.reset_password': 10,
+LIMITS = {'balance_pin.configure': 5, 'api.reauthenticate_for_pin_reset': 5, 'api.login': 20, 'api.signup': 10, 'api.reset_password': 10,
           'api.request_password_recovery': 5}
 WINDOW = 60
 
@@ -35,7 +35,7 @@ def _db_count_and_increment(key_ip, endpoint, limit):
     request's scoped session) — writing through db.session here left
     zero persisted rows in the user gate (AUDIT-R3 fix pass)."""
     bucket = int(time()) // WINDOW
-    engine = db.get_engine()
+    engine = db.engine
     params = {'ip': key_ip, 'ep': endpoint, 'b': bucket}
     with engine.begin() as conn:
         if engine.dialect.name == 'mysql':

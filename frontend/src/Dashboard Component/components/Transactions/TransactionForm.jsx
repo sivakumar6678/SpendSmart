@@ -91,6 +91,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
         ...formData,
         amount: String(formData.amount)
       };
+      if (transaction?.cardId) transactionData.accountId = null;
       // Clear stale subcategory when the parent label changed.
       const parentLabel = type === 'expense' ? formData.category : formData.source;
       const validSubs = subcategoriesOf(parentLabel);
@@ -134,7 +135,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
       </DialogTitle>
       <DialogContent>
         <Box component="form" onSubmit={handleSubmit} sx={{ mt: 1 }}>
-          <AccountSelect value={formData.accountId} onChange={handleChange} />
+          {!transaction?.cardId && <AccountSelect value={formData.accountId} onChange={handleChange} />}
           {type === 'expense' ? (
             <FormControl fullWidth margin="normal">
               <InputLabel id="category-label">Category</InputLabel>
@@ -233,7 +234,7 @@ const TransactionForm = ({ open, onClose, transaction = null, type = 'expense', 
           <FormControl fullWidth margin="normal">
             <InputLabel id="payment-method-label">Payment Method</InputLabel>
             <Select
-              labelId="payment-method-label"
+              disabled={Boolean(transaction?.cardId)} labelId="payment-method-label"
               name="payment_method"
               value={formData.payment_method}
               onChange={handleChange}
@@ -298,7 +299,7 @@ TransactionForm.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   onSaved: PropTypes.func,
-  transaction: PropTypes.shape({ id: PropTypes.number, accountId: PropTypes.number, category: PropTypes.string, source: PropTypes.string, date: PropTypes.string, amount: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), paymentMethod: PropTypes.string, payment_method: PropTypes.string, notes: PropTypes.string }),
+  transaction: PropTypes.shape({ id: PropTypes.number, cardId: PropTypes.number, accountId: PropTypes.number, category: PropTypes.string, source: PropTypes.string, date: PropTypes.string, amount: PropTypes.oneOfType([PropTypes.number, PropTypes.string]), paymentMethod: PropTypes.string, payment_method: PropTypes.string, notes: PropTypes.string }),
   type: PropTypes.oneOf(['income', 'expense']),
 };
 

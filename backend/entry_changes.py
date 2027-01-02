@@ -75,6 +75,8 @@ def snapshot(item, kind):
     else:
         base['category'] = item.category
         base['refundOf'] = item.refund_of
+        if item.loan_fee_id:
+            base['loanFeeId'] = item.loan_fee_id
         base['cardId'] = item.card_id
     # Tag names (resolved live; undo re-links by name via taxonomy).
     # Adjustments carry no tags.
@@ -146,6 +148,7 @@ def _apply_snapshot(item, kind, snap):
     else:
         item.category = snap.get('category')
         item.refund_of = snap.get('refundOf')
+        item.loan_fee_id = snap.get('loanFeeId')
         item.card_id = snap.get('cardId')
 
 
@@ -250,6 +253,14 @@ def undo_entry_change(change_id):
     if before and before.get('accountId') is not None and not Account.query.filter_by(
             id=before['accountId'], user_id=user_id).first():
         return jsonify(error='The original account no longer exists.'), 409
+    if before and before.get('loanFeeId'):
+        from models import Loan
+        if not Loan.query.filter_by(id=before['loanFeeId'], user_id=user_id).first():
+            return jsonify(error='The original loan no longer exists.'), 409
+    if before and before.get('cardId'):
+        from models import CreditCard
+        if not CreditCard.query.filter_by(id=before['cardId'], user_id=user_id).first():
+            return jsonify(error='The original card no longer exists.'), 409
     # Phase 2.7 completion: movement-specific invariant checks.
     if kind == 'transfer' and before:
         for key in ('fromAccountId', 'toAccountId'):
@@ -277,6 +288,17 @@ def undo_entry_change(change_id):
             if kind == 'expense' and Transaction.query.filter_by(
                     user_id=user_id, refund_of=current.id).first():
                 return jsonify(error='This expense has refunds. Delete its refunds first.'), 409
+            if kind == 'card_payment':
+                from models import PlannedExpense
+                plan = PlannedExpense.query.filter_by(
+                    user_id=user_id, card_payment_id=current.id, card_id=current.card_id).with_for_update().one_or_none()
+                if plan:
+                    if PlannedExpense.query.filter_by(user_id=user_id, card_id=current.card_id,
+                                                      status='planned').first():
+                        return jsonify(error='Cancel the newer payment plan before undoing this payment.'), 409
+                    plan.card_payment_id = None
+                    plan.status = 'planned'
+                    db.session.flush()
             snap_before = snapshot(current, kind)
             db.session.delete(current)
             db.session.flush()
@@ -291,7 +313,7 @@ def undo_entry_change(change_id):
             _apply_snapshot(current, kind, before)
             db.session.flush()
             # Phase 2.2: restore tag links from the snapshot.
-            if kind != 'adjustment':
+            if kind in ('income', 'expense'):
                 from taxonomy import sync_entry_tags
                 from models import IncomeTag as _IT, TransactionTag as _TT
                 sync_entry_tags(user_id, model, _IT if kind == 'income' else _TT,
@@ -307,7 +329,7 @@ def undo_entry_change(change_id):
             _apply_snapshot(restored, kind, before)
             db.session.add(restored)
             db.session.flush()
-            if kind != 'adjustment':
+            if kind in ('income', 'expense'):
                 from taxonomy import sync_entry_tags
                 from models import IncomeTag as _IT2, TransactionTag as _TT2
                 sync_entry_tags(user_id, model, _IT2 if kind == 'income' else _TT2,
@@ -316,6 +338,10 @@ def undo_entry_change(change_id):
                           snapshot(restored, kind), undoes_change_id=change.id)
         else:  # pragma: no cover - unknown stored action
             return jsonify(error='Unknown change action.'), 400
+        from accounts import assert_card_capacity
+        for state in (before, after):
+            if state:
+                assert_card_capacity(user_id, state.get('cardId'), date.fromisoformat(state['date']))
         # AUDIT-R1: undo is a balance mutation like any other — under
         # the user-row lock already held, prove pocket capacity on every
         # account this undo touches (unchanged `current` posture, the
@@ -332,6 +358,10 @@ def undo_entry_change(change_id):
                                        _date.fromisoformat(before['date']) if before.get('date') else None)
                 assert_pocket_capacity(user_id, before.get('toAccountId'),
                                        _date.fromisoformat(before['date']) if before.get('date') else None)
+        if after and change.action == 'update':
+            assert_pocket_capacity(user_id, after.get('accountId'), _date.fromisoformat(after['date']))
+            if kind == 'transfer':
+                assert_pocket_capacity(user_id, after['toAccountId'], _date.fromisoformat(after['date']))
         if current is not None and change.action != 'delete':
             assert_pocket_capacity(user_id, getattr(current, 'account_id', None), current.date)
             if kind == 'transfer':

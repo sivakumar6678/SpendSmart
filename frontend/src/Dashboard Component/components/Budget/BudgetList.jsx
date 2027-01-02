@@ -68,7 +68,8 @@ const BudgetList = () => {
       setOpenDeleteDialog(false);
       setBudgetToDelete(null);
     } catch (error) {
-      console.error('Error deleting budget:', error);
+      setOpenDeleteDialog(false);
+      setRolloverError(error.message);
     }
   };
 

@@ -9,6 +9,7 @@ import {
   Grid,
   TextField,
   Button,
+  Chip,
   FormControl,
   InputLabel,
   Select,
@@ -65,20 +66,29 @@ const AdvancedFilters = ({ type = 'expense', onApply, onClear, topLevel, subcate
     'Bank Transfer',
     'Other'
   ];
+  const activeCount = Object.entries(filters).filter(([, value]) => value !== '').length;
 
   return (
-    <Paper sx={{ p: 2, mb: 3 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Typography variant="h6" component="h3">
-          <FilterIcon sx={{ mr: 1, verticalAlign: 'middle' }} />
-          Advanced Filters
-        </Typography>
-        <Button
-          color="primary"
-          onClick={() => setFiltersOpen(!filtersOpen)}
-        >
-          {filtersOpen ? 'Hide Filters' : 'Show Filters'}
-        </Button>
+    <Paper className="advanced-filter-panel" sx={{ p: 2, mb: 3 }}>
+      <Box className="advanced-filter-heading">
+        <div>
+          <Typography variant="h6" component="h3">
+            <FilterIcon sx={{ mr: 1, verticalAlign: 'middle' }} />
+            Filter transactions
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Narrow results by account, date, amount, category or source.
+          </Typography>
+        </div>
+        <div className="advanced-filter-status">
+          {activeCount > 0
+            ? <Chip size="small" color="primary" label={`${activeCount} active`} onDelete={() => { setFilters({ q: '', accountId: '', start_date: '', end_date: '', min_amount: '', max_amount: '', category: '', source: '', tag: '', subcategory: '', payment_method: '' }); onClear(); }} />
+            : <Chip size="small" variant="outlined" label="All records" />}
+          <Button variant={filtersOpen ? 'outlined' : 'contained'} size="small"
+            onClick={() => setFiltersOpen(!filtersOpen)}>
+            {filtersOpen ? 'Hide filters' : 'Show filters'}
+          </Button>
+        </div>
       </Box>
       
       <Collapse in={filtersOpen}>
@@ -86,8 +96,8 @@ const AdvancedFilters = ({ type = 'expense', onApply, onClear, topLevel, subcate
           {errorMessage && <Alert severity="error" sx={{ mb: 2 }}>{errorMessage}</Alert>}
           <Grid container spacing={2}>
             <Grid item xs={12} sm={6}>
-              <TextField fullWidth name="q" label="Search labels, notes or payment methods" value={filters.q}
-                onChange={handleChange} inputProps={{ maxLength: 100 }} />
+              <TextField fullWidth name="q" label="Search" placeholder="Label, notes or payment method" value={filters.q}
+                onChange={handleChange} inputProps={{ maxLength: 100 }} helperText="Matches words in labels and notes." />
             </Grid>
             <Grid item xs={12} sm={6}>
               <TextField fullWidth select name="accountId" label="Account" value={filters.accountId} onChange={handleChange}>
@@ -98,7 +108,7 @@ const AdvancedFilters = ({ type = 'expense', onApply, onClear, topLevel, subcate
             <Grid item xs={12} sm={6}>
               <TextField
                 fullWidth
-                label="Start Date"
+                label="From date"
                 name="start_date"
                 type="date"
                 value={filters.start_date}
@@ -109,7 +119,7 @@ const AdvancedFilters = ({ type = 'expense', onApply, onClear, topLevel, subcate
             <Grid item xs={12} sm={6}>
               <TextField
                 fullWidth
-                label="End Date"
+                label="To date"
                 name="end_date"
                 type="date"
                 value={filters.end_date}
@@ -120,7 +130,7 @@ const AdvancedFilters = ({ type = 'expense', onApply, onClear, topLevel, subcate
             <Grid item xs={12} sm={6}>
               <TextField
                 fullWidth
-                label="Min Amount"
+                label="Minimum amount"
                 name="min_amount"
                 type="number"
                 value={filters.min_amount}
@@ -131,7 +141,7 @@ const AdvancedFilters = ({ type = 'expense', onApply, onClear, topLevel, subcate
             <Grid item xs={12} sm={6}>
               <TextField
                 fullWidth
-                label="Max Amount"
+                label="Maximum amount"
                 name="max_amount"
                 type="number"
                 value={filters.max_amount}
@@ -203,7 +213,7 @@ const AdvancedFilters = ({ type = 'expense', onApply, onClear, topLevel, subcate
             </Grid>
           </Grid>
 
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 2, gap: 1 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', mt: 2, gap: 1 }}>
             <Button
               variant="outlined"
               startIcon={<ClearIcon />}

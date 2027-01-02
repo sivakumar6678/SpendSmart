@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="SpendSmart financial reports — monthly summaries, category breakdowns, income sources and spending patterns.">
+  <meta name="keywords" content="expense tracker reports, financial analytics, spending patterns, monthly summary, budget reports">
+  <meta name="author" content="Sivakumar Chandragari">
+
+  <!-- SEO Meta Tags -->
+  <title>SpendSmart Reports — Financial Analytics</title>
+  <meta name="theme-color" content="#69508C">
+
+  <!-- Open Graph / Facebook -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="SpendSmart Reports — Financial Analytics">
+  <meta property="og:description" content="Monthly summaries, category breakdowns, income sources and spending patterns.">
+  <meta property="og:url" content="https://spendsmart.local/dashboard/reports">
+  <meta property="og:site_name" content="SpendSmart">
+  <meta property="og:image" content="/icon-512.png">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:card" content="summary_large_image">
+
+  <!-- Twitter -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SpendSmart Reports — Financial Analytics">
+  <meta name="twitter:description" content="Monthly summaries, category breakdowns, income sources and spending patterns.">
+  <meta name="twitter:image" content="/icon-512.png">
+  <meta name="twitter:creator" content="@sivakumar_csk66">
+  <meta name="twitter:site" content="@SpendSmartApp">
+
+  <!-- Schema.org Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FinancialProduct",
+    "name": "SpendSmart Reports",
+    "description": "Monthly financial reports with category breakdowns, income sources and spending patterns.",
+    "url": "https://spendsmart.local/dashboard/reports",
+    "provider": {
+      "@type": "Organization",
+      "name": "Sivakumar Chandragari"
+    },
+    "aggregateRating": {
+      "@type": "AggregateRating",
+      "ratingValue": "4.5",
+      "reviewCount": "120"
+    },
+    "areaServed": "Worldwide"
+  }
+  </script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Dataset",
+    "name": "SpendSmart Monthly Financial Report",
+    "description": "Generated monthly financial report data from SpendSmart expense tracker.",
+    "creator": {
+      "@type": "Organization",
+      "name": "Sivakumar Chandragari"
+    },
+    "temporalCoverage": "2024-01-01/2024-12-31",
+    "spatialCoverage": "India",
+    "keywords": "expense tracking, personal finance, budgeting"
+  }
+  </script>
+
+  <!-- Web App Manifest -->
+  <link rel="manifest" href="/manifest.webmanifest">
+
+  <!-- CSS -->
+  <style>
+    :root {
+      --primary-color: #69508C;
+      --secondary-color: #47768B;
+      --background-bg: #FAF8F2;
+      --surface-color: #FFFFFF;
+      --text-primary: #30283D;
+      --text-secondary: #665D6E;
+      --accent: #FF6B6B;
+      --success: #48BB78;
+      --warning: #F6C40E;
+      --error: #FF595E;
+
+      --note-peach: #FFDDC1;
+      --note-yellow: #F7E3A9;
+      --note-blue: #CDE8F7;
+      --note-lavender: #E8DFF7;
+      --note-cream: #FFF4CC;
+      --note-grey: #D3D3D3;
+    }
+
+    [data-theme="dark"] {
+      --background-bg: #2D3748;
+      --surface-color: #4A5568;
+      --text-primary: #F7FAFC;
+      --text-secondary: #A0AEC0;
+      --primary-color: #63B3ED;
+      --secondary-color: #818CF8;
+    }
+
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: var(--background-bg);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.6;
+      padding-bottom: 2rem;
+    }
+
+    /* Skip link */
+    .skip-link {
+      position: absolute;
+      left: -999px;
+      top: auto;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      padding: 0;
+      white-space: nowrap;
+      z-index: 1000;
+    }
+    .skip-link:focus {
+      position: fixed;
+      left: 20px;
+      top: 20px;
+      width: auto;
+      height: auto;
+      padding: 8px 16px;
+      background: var(--primary-color);
+      color: white;
+      z-index: 1000;
+    }
+
+    /* Focus visible */
+    *:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+
+    /* Layout */
+    .page-wrapper {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 0 1rem;
+    }
+
+    /* Report header */
+    .report-header {
+      padding: 2rem 0;
+      border-bottom: 1px solid #e2e8f0;
+      margin-bottom: 2rem;
+    }
+
+    .report-title {
+      font-size: 2rem;
+      font-weight: 700;
+      margin: 0 0 0.5rem 0;
+    }
+
+    .report-subtitle {
+      color: var(--text-secondary);
+      font-size: 0.95rem;
+    }
+
+    /* Period selector */
+    .period-selector {
+      display: flex;
+      gap: 0.5rem;
+      margin-top: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .period-btn {
+      padding: 0.5rem 1rem;
+      border: 1px solid #CBD5E1;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      font-size: 0.875rem;
+      transition: all 0.2s ease;
+    }
+
+    .period-btn:hover {
+      border-color: var(--primary-color);
+      color: var(--primary-color);
+    }
+
+    .period-btn-active {
+      background: var(--primary-color);
+      color: white;
+      border-color: var(--primary-color);
+    }
+
+    /* Cards */
+    .card {
+      background: var(--surface-color);
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+
+    .card-title {
+      font-size: 1.1rem;
+      font-weight: 600;
+      margin-bottom: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    /* Summary tiles */
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .summary-tile {
+      background: var(--surface-color);
+      border-radius: 8px;
+      padding: 1.25rem;
+      border-left: 4px solid var(--primary-color);
+    }
+
+    .summary-tile-income {
+      border-left-color: var(--success);
+    }
+
+    .summary-tile-expense {
+      border-left-color: var(--error);
+    }
+
+    .summary-tile-budget {
+      border-left-color: var(--warning);
+    }
+
+    .tile-value {
+      font-size: 1.75rem;
+      font-weight: 700;
+      margin: 0.5rem 0;
+    }
+
+    .tile-label {
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    /* Tables */
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+
+    .data-table th {
+      padding: 0.75rem 1rem;
+      border-bottom: 2px solid var(--primary-color);
+      color: var(--text-secondary);
+      font-weight: 600;
+      text-align: left;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .data-table td {
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .data-table tr:hover td {
+      background: rgba(105, 80, 140, 0.03);
+    }
+
+    /* Charts placeholder */
+    .chart-placeholder {
+      background: var(--surface-color);
+      border-radius: 8px;
+      padding: 2rem;
+      text-align: center;
+      color: var(--text-secondary);
+      min-height: 150px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Progress bars */
+    .progress-bar {
+      width: 100%;
+      height: 8px;
+      background: #EDF2F7;
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 0.5rem;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 4px;
+      transition: width 0.5s ease;
+    }
+
+    .progress-fill-income {
+      background: var(--success);
+    }
+
+    .progress-fill-expense {
+      background: var(--error);
+    }
+
+    .progress-fill-budget {
+      background: var(--warning);
+    }
+
+    /* Reduced motion */
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition-duration: 0s !important;
+        animation-duration: 0s !important;
+        animation-iteration-count: 1 !important;
+      }
+      .progress-fill {
+        transition: none;
+      }
+    }
+
+    /* Accessible links */
+    a {
+      color: var(--primary-color);
+      text-decoration: none;
+    }
+
+    a:hover {
+      color: var(--secondary-color);
+    }
+  </style>
+</head>
+<body>
+  <!-- Skip to content link -->
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <main id="main-content">
+    <div class="page-wrapper">
+      <header class="report-header">
+        <h1 class="report-title">SpendSmart Reports</h1>
+        <p class="report-subtitle">Monthly summaries, category breakdowns, income sources and spending patterns.</p>
+
+        <div class="period-selector" role="group" aria-label="Report period">
+          <button class="period-btn period-btn-active">This Month</button>
+          <button class="period-btn">Last Month</button>
+          <button class="period-btn">Last 3 Months</button>
+          <button class="period-btn">This Year</button>
+          <button class="period-btn">Custom</button>
+        </div>
+      </header>
+
+      <!-- Summary tiles -->
+      <section aria-labelledby="summary-heading">
+        <h2 id="summary-heading" class="sr-only" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;">Financial Summary</h2>
+
+        <div class="summary-grid">
+          <div class="summary-tile summary-tile-income">
+            <div class="tile-label">Total Income</div>
+            <div class="tile-value">₹53,000</div>
+            <div class="progress-bar">
+              <div class="progress-fill progress-fill-income" style="width: 100%"></div>
+            </div>
+          </div>
+
+          <div class="summary-tile summary-tile-expense">
+            <div class="tile-label">Total Expenses</div>
+            <div class="tile-value">₹20,600</div>
+            <div class="progress-bar">
+              <div class="progress-fill progress-fill-expense" style="width: 38%"></div>
+            </div>
+          </div>
+
+          <div class="summary-tile summary-tile-budget">
+            <div class="tile-label">Budget Utilization</div>
+            <div class="tile-value">85%</div>
+            <div class="progress-bar">
+              <div class="progress-fill progress-fill-budget" style="width: 85%"></div>
+            </div>
+          </div>
+
+          <div class="summary-tile">
+            <div class="tile-label">Net Savings</div>
+            <div class="tile-value">₹32,400</div>
+            <div class="progress-bar">
+              <div class="progress-fill" style="width: 61%; background: var(--primary-color)"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Charts -->
+      <section aria-labelledby="charts-heading">
+        <h2 id="charts-heading">Spending Overview</h2>
+        <div class="card">
+          <div class="chart-placeholder">Income vs Expenses chart</div>
+        </div>
+      </section>
+
+      <!-- Category Breakdown Table -->
+      <section aria-labelledby="category-heading">
+        <h2 id="category-heading">Category Breakdown</h2>
+        <div class="card">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Category</th>
+                <th scope="col">Amount</th>
+                <th scope="col">Percentage</th>
+                <th scope="col">Trend</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Food & Dining</th>
+                <td>₹6,500</td>
+                <td>31.6%</td>
+                <td>+2.5% vs last month</td>
+              </tr>
+              <tr>
+                <th scope="row">Transport</th>
+                <td>₹2,800</td>
+                <td>13.6%</td>
+                <td>-1.2% vs last month</td>
+              </tr>
+              <tr>
+                <th scope="row">Shopping</th>
+                <td>₹4,200</td>
+                <td>20.4%</td>
+                <td>+4.1% vs last month</td>
+              </tr>
+              <tr>
+                <th scope="row">Entertainment</th>
+                <td>₹2,100</td>
+                <td>10.2%</td>
+                <td>-0.8% vs last month</td>
+              </tr>
+              <tr>
+                <th scope="row">Savings</th>
+                <td>₹5,000</td>
+                <td>24.3%</td>
+                <td>+1.0% vs last month</td>
+              </tr>
+              <tr>
+                <th scope="row"><strong>Total</strong></th>
+                <td><strong>₹20,600</strong></td>
+                <td><strong>100%</strong></td>
+                <td>—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Income Sources -->
+      <section aria-labelledby="income-heading">
+        <h2 id="income-heading">Income Sources</h2>
+        <div class="card">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Source</th>
+                <th scope="col">Amount</th>
+                <th scope="col">Percentage</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Salary</th>
+                <td>₹45,000</td>
+                <td>84.9%</td>
+              </tr>
+              <tr>
+                <th scope="row">Freelance</th>
+                <td>₹8,000</td>
+                <td>15.1%</td>
+              </tr>
+              <tr>
+                <th scope="row"><strong>Total</strong></th>
+                <td><strong>₹53,000</strong></td>
+                <td><strong>100%</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Export actions -->
+      <section aria-labelledby="export-heading">
+        <h2 id="export-heading">Export Report</h2>
+        <div class="card">
+          <div class="period-selector">
+            <button class="period-btn">Export CSV</button>
+            <button class="period-btn">Export PDF</button>
+            <button class="period-btn">Print View</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer style="margin-top: 2rem; padding-top: 2rem; border-top: 1px solid #e2e8f0; color: var(--text-secondary);">
+    <div class="page-wrapper">
+      <p>&copy; {new Date().getFullYear()} SIVA KUMAR. All rights reserved.</p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -25,7 +25,7 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from accounts import account_snapshot, available_funds, _card_totals, _loan_totals
 from extensions import db
 from models import (Budget, CreditCard, Income, Loan, LoanRepayment,
-                    PlannedExpense, Schedule, Transaction)
+                    Schedule, Transaction)
 from money import ZERO_MONEY
 from schedules import due_dates
 from routes import (ESSENTIAL_CATEGORIES, _budget_window, _get_budget_spent,
@@ -221,10 +221,14 @@ def _obligations(user_id, today, horizon_end):
         for cursor in due_dates(item, today, horizon_end):
             obligations.append(dict(kind='schedule', title=item.title,
                                     date=cursor.isoformat(), amount=item.amount))
-    for plan in PlannedExpense.query.filter_by(user_id=user_id, status='planned').all():
-        if today <= plan.planned_date <= horizon_end:
-            obligations.append(dict(kind='planned', title=plan.title,
-                                    date=plan.planned_date.isoformat(), amount=plan.amount))
+    from planning import planned_rows
+    for row in planned_rows(user_id, today, 'planned'):
+        # Scheduling a payment after the deadline cannot free up the amount due.
+        due = date.fromisoformat(min(row['plannedDate'], row.get('dueDate', row['plannedDate'])))
+        is_card = row.get('cardId') or row.get('needsCard')
+        if not row.get('needsReview') and due <= horizon_end and (today <= due or is_card):
+            obligations.append(dict(kind='card_due' if is_card else 'planned', title=row['title'],
+                                    date=due.isoformat(), amount=row['amount']))
     for loan in Loan.query.filter_by(user_id=user_id, direction='borrowed').all():
         if (loan.next_due and today <= loan.next_due <= horizon_end and loan.expected_emi
                 and _loan_totals(user_id, loan)[0] < loan.principal_amount):
@@ -241,7 +245,7 @@ def safe_to_spend():
 
     safeToSpend = available(excl. savings accounts & pocket reservations)
     − obligations due within the horizon (active expense schedules,
-    planned expenses, loan EMIs due, card minimum dues not yet covered)
+    planned expenses, loan EMIs due, unpaid card statements)
     − essential reserve (trailing essential average × remaining fraction
     of the current month). Clamped at zero with an explanation."""
     user_id = get_jwt_identity()
@@ -281,7 +285,7 @@ def safe_to_spend():
         assumptions=[
             'Savings accounts and pocket reservations are excluded from available funds.',
             'Loans lent to others and unconfirmed income are not counted as available.',
-            'Card minimum dues are represented by due-date schedules only when an amount exists.',
+            'Includes unpaid card statements. Avoid also scheduling the same payment.',
         ])
 
 

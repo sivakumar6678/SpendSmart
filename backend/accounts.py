@@ -1,4 +1,6 @@
-from datetime import date
+from datetime import date, timedelta
+from calendar import monthrange
+from decimal import Decimal
 
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
@@ -172,6 +174,7 @@ def list_accounts():
 @accounts_bp.put('/accounts/<int:account_id>')
 @jwt_required()
 def create_account(account_id):
+    User.query.filter_by(id=get_jwt_identity()).with_for_update().first()
     item = None
     if account_id is not None:
         item = Account.query.filter_by(id=account_id, user_id=get_jwt_identity()).first_or_404()
@@ -183,12 +186,11 @@ def create_account(account_id):
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or kind not in ('cash', 'bank', 'wallet', 'savings'):
         return jsonify(error='Enter an account name and select an account type'), 400
     try:
-        amount = finite_amount(data.get('openingBalance', 0))
+        amount = finite_amount(data.get('openingBalance', item.opening_balance if item else 0))
     except ValueError as error:
         return jsonify(error=str(error)), 400
     try:
         # AUDIT-R1: lowering an opening balance can underfund pockets.
-        User.query.filter_by(id=get_jwt_identity()).with_for_update().first()
         if item is None:
             item = Account(user_id=get_jwt_identity())
         item.name, item.kind, item.opening_balance = name.strip(), kind, amount
@@ -228,13 +230,14 @@ def delete_account(account_id):
 @accounts_bp.put('/account-transfers/<int:transfer_id>')
 @jwt_required()
 def create_transfer(transfer_id):
+    user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     item = None
     if transfer_id is not None:
-        item = AccountTransfer.query.filter_by(id=transfer_id, user_id=get_jwt_identity()).first_or_404()
+        item = AccountTransfer.query.filter_by(id=transfer_id, user_id=user_id).first_or_404()
     data = request.get_json()
     if not isinstance(data, dict):
         return jsonify(error='Expected a transfer object'), 400
-    user_id = get_jwt_identity()
     try:
         source = owned_account_id(user_id, data.get('fromAccountId'))
         destination = owned_account_id(user_id, data.get('toAccountId'))
@@ -247,13 +250,8 @@ def create_transfer(transfer_id):
     try:
         # AUDIT-R1: lock the user row (standard order), apply, then prove
         # the source account's reservations still fit its balance.
-        User.query.filter_by(id=user_id).with_for_update().first()
         from entry_changes import record_change, snapshot as _snap
-        if transfer_id is not None:
-            item = AccountTransfer.query.filter_by(id=transfer_id, user_id=user_id).first_or_404()
-            before_snap = _snap(item, 'transfer')
-        else:
-            before_snap = None
+        before_snap = _snap(item, 'transfer') if item is not None else None
         if item is None:
             item = AccountTransfer(user_id=user_id)
         item.from_account_id, item.to_account_id = source, destination
@@ -265,6 +263,8 @@ def create_transfer(transfer_id):
                       'create' if transfer_id is None else 'update',
                       before_snap, _snap(item, 'transfer'))
         assert_pocket_capacity(user_id, source, transfer_date)
+        if before_snap:
+            assert_pocket_capacity(user_id, before_snap['toAccountId'], date.fromisoformat(before_snap['date']))
         db.session.commit()
     except PocketCapacityError as error:
         db.session.rollback()
@@ -360,6 +360,7 @@ def list_pockets():
 @accounts_bp.put('/savings-pockets/<int:pocket_id>')
 @jwt_required()
 def save_pocket(pocket_id):
+    User.query.filter_by(id=get_jwt_identity()).with_for_update().first()
     user_id = get_jwt_identity()
     pocket = None
     if pocket_id is not None:
@@ -379,7 +380,6 @@ def save_pocket(pocket_id):
         if account_id is None:
             raise ValueError('Choose an account for this pocket')
         amount = nonnegative_amount(data.get('reservedAmount', pocket.reserved_amount if pocket else 0))
-        User.query.filter_by(id=user_id).with_for_update().first()
         _check_pocket_capacity(user_id, account_id, amount,
                                exclude_pocket_id=pocket.id if pocket else None)
         duplicate = SavingsPocket.query.filter_by(
@@ -408,6 +408,7 @@ def save_pocket(pocket_id):
 @accounts_bp.delete('/savings-pockets/<int:pocket_id>')
 @jwt_required()
 def delete_pocket(pocket_id):
+    User.query.filter_by(id=get_jwt_identity()).with_for_update().first()
     item = SavingsPocket.query.filter_by(id=pocket_id, user_id=get_jwt_identity()).first_or_404()
     db.session.delete(item)
     db.session.commit()
@@ -426,7 +427,9 @@ def _signed_charge_amount():
                 else_=Transaction.amount)
 
 
-def _card_totals(user_id, card):
+def _card_totals(user_id, card, as_of=None):
+    if as_of and as_of < date.max:
+        return _card_window_totals(user_id, card, date.min, as_of + timedelta(days=1))
     charges = db.session.query(db.func.sum(_signed_charge_amount())).filter(
         Transaction.user_id == user_id, Transaction.card_id == card.id
     ).scalar() or ZERO_MONEY
@@ -436,15 +439,72 @@ def _card_totals(user_id, card):
     return charges, payments
 
 
-def _card_view(user_id, card):
-    charges, payments = _card_totals(user_id, card)
-    outstanding = charges - payments
-    return dict(id=card.id, name=card.name, creditLimit=card.credit_limit,
+def _month_day(year, month, day):
+    return date(year, month, min(day, monthrange(year, month)[1]))
+
+
+def _due_date(card, close):
+    due = _month_day(close.year, close.month, card.due_day)
+    if due <= close:
+        due = _month_day(close.year + (close.month == 12), close.month % 12 + 1, card.due_day)
+    return due
+
+
+def _card_view(user_id, card, today=None):
+    today = today or date.today()
+    prev, close = _statement_cycle(card, today.year, today.month)
+    close = prev if close > today else close
+    due = _due_date(card, close)
+    since = close + timedelta(days=1)
+    end = today + timedelta(days=1)
+    billed, settled = _card_window_totals(user_id, card, date.min, since)
+    charges, payments = _card_window_totals(user_id, card, since, end)
+    credits = db.session.query(db.func.sum(Transaction.amount)).filter(
+        Transaction.user_id == user_id, Transaction.card_id == card.id,
+        Transaction.date >= since, Transaction.date < end, Transaction.refund_of.isnot(None)
+    ).scalar() or ZERO_MONEY
+    closing = billed - settled
+    outstanding = closing + charges - payments
+    remaining = max(ZERO_MONEY, closing - payments - credits)
+    minimum = (closing * card.min_due_percent / 100).quantize(Decimal('0.01'))
+    status = ('No bill' if closing <= 0 else 'Paid' if not remaining else
+              'Overdue' if today > due else 'Partially paid' if remaining < closing else 'Due')
+    return dict(id=card.id, name=card.name, creditLimit=card.credit_limit, payLater=card.pay_later,
+                billedAmount=closing, billedDate=close.isoformat(), dueDate=due.isoformat(),
+                totalDue=remaining, minimumDue=max(ZERO_MONEY, minimum - payments - credits),
+                unbilledAmount=outstanding - remaining, status=status,
                 statementDay=card.statement_day, dueDay=card.due_day,
-                minDuePercent=str(card.min_due_percent) if card.min_due_percent is not None else '5.000',
-                totalCharges=charges, totalPayments=payments,
-                outstanding=outstanding,
+                minDuePercent=str(card.min_due_percent), totalCharges=billed + charges,
+                totalPayments=settled + payments, outstanding=outstanding,
                 availableCredit=card.credit_limit - outstanding)
+
+
+def assert_card_capacity(user_id, card_id, when=None):
+    if card_id is None:
+        return
+    card = CreditCard.query.filter_by(user_id=user_id, id=card_id).first()
+    if not card:
+        raise PocketCapacityError('The original card no longer exists.')
+    for point in {when, date.today(), None}:
+        charges, paid = _card_totals(user_id, card, point)
+        if charges - paid > card.credit_limit:
+            raise PocketCapacityError('This change would exceed the credit limit.')
+
+
+def _receipt(user_id, data):
+    """Called under the user lock. Bind each receipt to the operation and payload."""
+    from hashlib import sha256
+    import json
+    from routes import _idempotency_key_from
+    from models import IdempotencyKey
+    key = _idempotency_key_from(data)
+    if not key:
+        return None, None, None
+    fingerprint = sha256((request.path + json.dumps(data, sort_keys=True)).encode()).hexdigest()
+    prior = IdempotencyKey.query.filter_by(user_id=user_id, key=key).first()
+    if prior and prior.endpoint != fingerprint:
+        raise ValueError('This request key already belongs to a different payment.')
+    return key, fingerprint, prior
 
 
 def _card_window_totals(user_id, card, start, end):
@@ -460,10 +520,9 @@ def _card_window_totals(user_id, card, start, end):
 
 def _statement_cycle(card, year, month):
     """Cycle containing (year, month): (prev statement day, this statement day]."""
-    from datetime import date as _date
-    end_day = _date(year, month, min(card.statement_day, 28))
+    end_day = _month_day(year, month, card.statement_day)
     prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
-    start_day = _date(prev_year, prev_month, min(card.statement_day, 28))
+    start_day = _month_day(prev_year, prev_month, card.statement_day)
     return start_day, end_day
 
 
@@ -473,7 +532,12 @@ def _emi_view(plan, user_id):
         CreditCardPayment.emi_plan_id == plan.id).scalar() or ZERO_MONEY
     from decimal import Decimal as _Decimal
     total_due = (plan.installment_amount * _Decimal(plan.tenure_months)).quantize(_Decimal('0.01'))
-    return dict(id=plan.id, cardId=plan.card_id, transactionId=plan.transaction_id,
+    if not plan.annual_rate:
+        total_due = plan.principal_amount
+    completed = int(paid // plan.installment_amount) if plan.installment_amount else 0
+    month = plan.start_date.month - 1 + min(completed, plan.tenure_months - 1)
+    due = _month_day(plan.start_date.year + month // 12, month % 12 + 1, plan.start_date.day)
+    return dict(nextDue=due.isoformat() if paid < total_due else None, id=plan.id, cardId=plan.card_id, transactionId=plan.transaction_id,
                 principalAmount=plan.principal_amount, annualRate=str(plan.annual_rate),
                 tenureMonths=plan.tenure_months, installmentAmount=plan.installment_amount,
                 totalDue=total_due, paidAmount=paid,
@@ -500,6 +564,7 @@ def list_cards():
 @jwt_required()
 def save_card(card_id):
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     card = None
     if card_id is not None:
         card = CreditCard.query.filter_by(id=card_id, user_id=user_id).first_or_404()
@@ -514,8 +579,8 @@ def save_card(card_id):
         limit = positive_amount(data.get('creditLimit', card.credit_limit if card else None))
         statement_day = data.get('statementDay', card.statement_day if card else None)
         due_day = data.get('dueDay', card.due_day if card else None)
-        if type(statement_day) is not int or not 1 <= statement_day <= 28:
-            raise ValueError('Statement day must be between 1 and 28')
+        if type(statement_day) is not int or not 1 <= statement_day <= 31:
+            raise ValueError('Statement day must be between 1 and 31')
         if type(due_day) is not int or not 1 <= due_day <= 31:
             raise ValueError('Due day must be between 1 and 31')
         # Phase 2.5 completion: minimum-due percent (0..100, default 5).
@@ -525,9 +590,9 @@ def save_card(card_id):
             min_due_percent = _Dec(str(percent_raw))
         except _Inv:
             raise ValueError('Enter a valid minimum-due percentage')
-        if not min_due_percent.is_finite() or min_due_percent < 0 or min_due_percent > 100:
-            raise ValueError('Minimum-due percentage must be between 0 and 100')
-        User.query.filter_by(id=user_id).with_for_update().first()
+        if (not min_due_percent.is_finite() or min_due_percent < 0 or min_due_percent > 100
+                or min_due_percent != min_due_percent.quantize(Decimal('0.001'))):
+            raise ValueError('Minimum-due percentage must be between 0 and 100 with at most three decimal places')
         duplicate = CreditCard.query.filter_by(user_id=user_id, name=name)
         if card is not None:
             duplicate = duplicate.filter(CreditCard.id != card.id)
@@ -535,8 +600,18 @@ def save_card(card_id):
             return jsonify(error='A card with this name already exists.'), 409
         if card is None:
             card = CreditCard(user_id=user_id)
+        pay_later = data.get('payLater', card.pay_later if card_id else False)
+        if type(pay_later) is not bool:
+            raise ValueError('Invalid Pay Later option')
+        if card_id:
+            charged, paid = _card_totals(user_id, card)
+            if limit < charged - paid:
+                raise ValueError('Credit limit is below current outstanding')
+        card.pay_later = pay_later
         card.name, card.credit_limit = name, limit
         card.statement_day, card.due_day = statement_day, due_day
+        if card_id:
+            assert_card_capacity(user_id, card.id)
         card.min_due_percent = min_due_percent
         db.session.add(card)
         db.session.commit()
@@ -550,8 +625,12 @@ def save_card(card_id):
 @jwt_required()
 def delete_card(card_id):
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     card = CreditCard.query.filter_by(id=card_id, user_id=user_id).first_or_404()
     charges, payments = _card_totals(user_id, card)
+    from models import PlannedExpense
+    if PlannedExpense.query.filter_by(user_id=user_id, card_id=card.id).first():
+        return jsonify(error='This card has linked payment plans.'), 409
     # Refuse while money is owed or history attaches; settling to zero
     # and removing charges/payments first is an explicit user action.
     if charges - payments != ZERO_MONEY or CreditCardPayment.query.filter_by(
@@ -569,6 +648,7 @@ def charge_card(card_id):
     """Record a purchase on the card: an expense with liability, paid
     from no account. Category/payment method mirror expense entry."""
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     card = CreditCard.query.filter_by(id=card_id, user_id=user_id).first_or_404()
     data = request.get_json()
     if not isinstance(data, dict):
@@ -577,16 +657,19 @@ def charge_card(card_id):
     if not isinstance(category, str) or not category.strip():
         return jsonify(error='Enter a category'), 400
     try:
+        from routes import _record_idempotency
+        key, fingerprint, prior = _receipt(user_id, data)
+        if prior:
+            return jsonify(id=prior.entry_id, idempotentReplay=True), 200
         amount = positive_amount(data.get('amount'))
         charge_date = date.fromisoformat(data.get('date', ''))
-        User.query.filter_by(id=user_id).with_for_update().first()
         charges, payments = _card_totals(user_id, card)
         if charges - payments + amount > card.credit_limit:
             return jsonify(error='This charge exceeds the available credit limit.'), 400
         charge = Transaction(
             user_id=user_id, card_id=card.id, account_id=None,
             category=category.strip(), amount=amount, date=charge_date,
-            payment_method=data.get('paymentMethod', 'Credit Card'),
+            payment_method='Pay Later' if card.pay_later else 'Credit Card',
             notes=data.get('notes', ''), other_source=data.get('otherSource', ''),
         )
         # Phase 2.2: subcategory + tags under the user lock already held.
@@ -598,10 +681,12 @@ def charge_card(card_id):
         charge.subcategory_id = sub_id
         db.session.add(charge)
         db.session.flush()
+        assert_card_capacity(user_id, card.id, charge_date)
         sync_entry_tags(user_id, Transaction, TransactionTag, charge.id,
                         parse_tag_names(data.get('tags')))
         from entry_changes import record_change, snapshot
         record_change(user_id, 'expense', charge.id, 'create', None, snapshot(charge, 'expense'))
+        _record_idempotency(user_id, key, fingerprint, 'charge_card', charge.id)
         db.session.commit()
         return jsonify(id=charge.id, cardId=card.id, amount=charge.amount,
                        category=charge.category, subcategoryId=charge.subcategory_id,
@@ -609,6 +694,27 @@ def charge_card(card_id):
     except (TypeError, ValueError) as error:
         db.session.rollback()
         return jsonify(error=str(error)), 400
+
+
+def record_card_payment(user_id, card, account_id, amount, pay_date):
+    """Caller owns the user lock and commits the whole operation."""
+    if not owned_account_id(user_id, account_id):
+        raise ValueError('Choose the account paying this card')
+    charges, payments = _card_totals(user_id, card)
+    dated_charges, dated_paid = _card_totals(user_id, card, pay_date)
+    outstanding = min(charges - payments, dated_charges - dated_paid)
+    if amount > outstanding:
+        raise ValueError('Payment exceeds the outstanding balance')
+    payment = CreditCardPayment(
+        user_id=user_id, card_id=card.id, account_id=account_id,
+        amount=amount, date=pay_date,
+    )
+    db.session.add(payment)
+    db.session.flush()
+    from entry_changes import record_change as _rc, snapshot as _snap1
+    _rc(user_id, 'card_payment', payment.id, 'create', None, _snap1(payment, 'card_payment'))
+    assert_pocket_capacity(user_id, account_id, pay_date)
+    return payment
 
 
 @accounts_bp.post('/credit-cards/<int:card_id>/payments')
@@ -620,31 +726,21 @@ def pay_card(card_id):
     NOT an expense: it appears in no spending total. Overpaying beyond
     outstanding is rejected rather than silently creating credit."""
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     card = CreditCard.query.filter_by(id=card_id, user_id=user_id).first_or_404()
     data = request.get_json()
     if not isinstance(data, dict):
         return jsonify(error='Expected a payment object'), 400
     try:
+        from routes import _record_idempotency
+        key, fingerprint, prior = _receipt(user_id, data)
+        if prior:
+            return jsonify(id=prior.entry_id, idempotentReplay=True), 200
         account_id = owned_account_id(user_id, data.get('accountId'))
-        if account_id is None:
-            raise ValueError('Choose the account paying this card')
         amount = positive_amount(data.get('amount'))
         pay_date = date.fromisoformat(data.get('date', ''))
-        User.query.filter_by(id=user_id).with_for_update().first()
-        charges, payments = _card_totals(user_id, card)
-        outstanding = charges - payments
-        if amount > outstanding:
-            raise ValueError('Payment exceeds the outstanding balance')
-        payment = CreditCardPayment(
-            user_id=user_id, card_id=card.id, account_id=account_id,
-            amount=amount, date=pay_date,
-        )
-        db.session.add(payment)
-        db.session.flush()
-        # Phase 2.7 completion: audit (undoable).
-        from entry_changes import record_change as _rc, snapshot as _snap1
-        _rc(user_id, 'card_payment', payment.id, 'create', None, _snap1(payment, 'card_payment'))
-        assert_pocket_capacity(user_id, account_id, pay_date)
+        payment = record_card_payment(user_id, card, account_id, amount, pay_date)
+        _record_idempotency(user_id, key, fingerprint, 'pay_card', payment.id)
         db.session.commit()
         return jsonify(id=payment.id, cardId=card.id, accountId=account_id,
                        amount=payment.amount, date=payment.date.isoformat()), 201
@@ -665,13 +761,17 @@ def card_statement(card_id):
     outstanding = signed charges/payments before the cycle; charges and
     payments inside the cycle; closing = opening + charges - payments.
     Minimum due = min_due_percent of closing (to the cent). Due date =
-    due_day of the statement month (clamped). Read-only derivation —
+    first clamped due day after the close. Read-only derivation —
     no stored statement rows."""
     user_id = get_jwt_identity()
     card = CreditCard.query.filter_by(id=card_id, user_id=user_id).first_or_404()
     try:
-        month = int(request.args.get('month', date.today().month))
-        year = int(request.args.get('year', date.today().year))
+        if not {'month', 'year'}.intersection(request.args):
+            close = date.fromisoformat(_card_view(user_id, card)['billedDate'])
+        else:
+            close = date.today()
+        month = int(request.args.get('month', close.month))
+        year = int(request.args.get('year', close.year))
         if not 1 <= month <= 12 or not 1900 <= year <= 9998:
             raise ValueError
     except (TypeError, ValueError):
@@ -688,8 +788,7 @@ def card_statement(card_id):
     from decimal import Decimal as _Decimal
     percent = card.min_due_percent if card.min_due_percent is not None else _Decimal('5')
     minimum_due = (closing * percent / _Decimal('100')).quantize(_Decimal('0.01')) if closing > 0 else ZERO_MONEY
-    from calendar import monthrange
-    due_date = date(year, month, min(card.due_day, monthrange(year, month)[1]))
+    due_date = _due_date(card, end_day)
     # EMI plan activity inside the cycle (informational).
     cycle_plans = EmiPlan.query.filter_by(user_id=user_id, card_id=card.id).all()
     return jsonify(
@@ -701,6 +800,15 @@ def card_statement(card_id):
         minimumDue=minimum_due, minDuePercent=str(percent),
         creditLimit=card.credit_limit,
         availableCredit=card.credit_limit - closing,
+        paymentHistory=[dict(id=p.id, date=p.date.isoformat(), accountId=p.account_id,
+                             amount=p.amount, planId=p.emi_plan_id)
+                        for p in CreditCardPayment.query.filter_by(user_id=user_id, card_id=card.id)
+                        .order_by(CreditCardPayment.date.desc(), CreditCardPayment.id.desc())],
+        unbilled=[dict(id=t.id, date=t.date.isoformat(), category=t.category,
+                       amount=-t.amount if t.refund_of else t.amount)
+                  for t in Transaction.query.filter_by(user_id=user_id, card_id=card.id)
+                  .filter(Transaction.date > end_day, Transaction.date <= date.today())
+                  .order_by(Transaction.date.desc(), Transaction.id.desc())],
         emiPlans=[_emi_view(p, user_id) for p in cycle_plans])
 
 
@@ -713,6 +821,7 @@ def convert_charge_to_emi(card_id, transaction_id):
     standard reducing-balance formula at the given annual rate (or
     principal/tenure at 0%), to the cent. One plan per charge."""
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     card = CreditCard.query.filter_by(id=card_id, user_id=user_id).first_or_404()
     data = request.get_json()
     if not isinstance(data, dict):
@@ -730,11 +839,12 @@ def convert_charge_to_emi(card_id, transaction_id):
             raise ValueError('Annual rate must be between 0 and 100')
         start_raw = data.get('startDate', '')
         start_date = date.fromisoformat(start_raw) if isinstance(start_raw, str) and start_raw else date.today()
-        User.query.filter_by(id=user_id).with_for_update().first()
         charge = Transaction.query.filter_by(
             id=transaction_id, user_id=user_id, card_id=card.id).first()
         if charge is None or charge.refund_of is not None:
             return jsonify(error='Choose an owned, non-refund card charge'), 400
+        if not start_raw:
+            start_date = charge.date
         if EmiPlan.query.filter_by(transaction_id=charge.id).first():
             return jsonify(error='This charge is already converted to an EMI plan.'), 409
         principal = charge.amount
@@ -744,6 +854,8 @@ def convert_charge_to_emi(card_id, transaction_id):
             installment = (principal * monthly_rate * factor / (factor - 1)).quantize(_Dec('0.01'))
         else:
             installment = (principal / _Dec(tenure)).quantize(_Dec('0.01'))
+        if not installment or start_date < charge.date or start_date.year > 9994:
+            raise ValueError('Choose a valid first installment date and an installment of at least one cent')
         plan = EmiPlan(user_id=user_id, card_id=card.id, transaction_id=charge.id,
                        principal_amount=principal, annual_rate=rate,
                        tenure_months=tenure, installment_amount=installment,
@@ -763,19 +875,29 @@ def pay_emi_installment(card_id, plan_id):
     ordinary card payments: debits the funding account (pocket capacity
     proved), never an expense. Capped at the plan's remaining total."""
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     card = CreditCard.query.filter_by(id=card_id, user_id=user_id).first_or_404()
     data = request.get_json()
     if not isinstance(data, dict):
         return jsonify(error='Expected a payment object'), 400
     try:
+        from routes import _record_idempotency
+        key, fingerprint, prior = _receipt(user_id, data)
+        if prior:
+            return jsonify(id=prior.entry_id, idempotentReplay=True), 200
         account_id = owned_account_id(user_id, data.get('accountId'))
         if account_id is None:
             raise ValueError('Choose the account paying this installment')
         amount = positive_amount(data.get('amount'))
         pay_date = date.fromisoformat(data.get('date', ''))
-        User.query.filter_by(id=user_id).with_for_update().first()
         plan = EmiPlan.query.filter_by(id=plan_id, user_id=user_id, card_id=card.id).first_or_404()
         view = _emi_view(plan, user_id)
+        charges, paid = _card_totals(user_id, card)
+        dated_charges, dated_paid = _card_totals(user_id, card, pay_date)
+        if amount > min(charges - paid, dated_charges - dated_paid):
+            raise ValueError('Payment exceeds outstanding. Record any billed interest separately.')
+        if pay_date < plan.start_date:
+            raise ValueError('Payment precedes the EMI start')
         if amount > view['remainingAmount']:
             raise ValueError('Payment exceeds the remaining EMI total')
         payment = CreditCardPayment(
@@ -787,6 +909,7 @@ def pay_emi_installment(card_id, plan_id):
         from entry_changes import record_change as _rc2, snapshot as _snap2
         _rc2(user_id, 'emi_payment', payment.id, 'create', None, _snap2(payment, 'emi_payment'))
         assert_pocket_capacity(user_id, account_id, pay_date)
+        _record_idempotency(user_id, key, fingerprint, 'pay_emi_installment', payment.id)
         db.session.commit()
     except PocketCapacityError as error:
         db.session.rollback()
@@ -808,6 +931,7 @@ def post_card_fee(card_id):
     outstanding exactly once and counts in spending totals exactly
     once. Audited via entry_changes like every expense."""
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     card = CreditCard.query.filter_by(id=card_id, user_id=user_id).first_or_404()
     data = request.get_json()
     if not isinstance(data, dict):
@@ -816,9 +940,12 @@ def post_card_fee(card_id):
     if kind not in ('interest', 'fee'):
         return jsonify(error='Choose interest or fee'), 400
     try:
+        from routes import _record_idempotency
+        key, fingerprint, prior = _receipt(user_id, data)
+        if prior:
+            return jsonify(id=prior.entry_id, idempotentReplay=True), 200
         amount = positive_amount(data.get('amount'))
         fee_date = date.fromisoformat(data.get('date', ''))
-        User.query.filter_by(id=user_id).with_for_update().first()
         charges, payments = _card_totals(user_id, card)
         if charges - payments + amount > card.credit_limit:
             return jsonify(error='This fee exceeds the available credit limit.'), 400
@@ -826,12 +953,14 @@ def post_card_fee(card_id):
             user_id=user_id, card_id=card.id, account_id=None,
             category='Interest' if kind == 'interest' else 'Fee',
             amount=amount, date=fee_date,
-            payment_method=data.get('paymentMethod', 'Credit Card'),
+            payment_method='Pay Later' if card.pay_later else 'Credit Card',
             notes=data.get('notes', ''), other_source='')
         db.session.add(fee)
         db.session.flush()
+        assert_card_capacity(user_id, card.id, fee_date)
         from entry_changes import record_change, snapshot
         record_change(user_id, 'expense', fee.id, 'create', None, snapshot(fee, 'expense'))
+        _record_idempotency(user_id, key, fingerprint, 'post_card_fee', fee.id)
         db.session.commit()
     except (TypeError, ValueError) as error:
         db.session.rollback()
@@ -849,11 +978,12 @@ def post_card_fee(card_id):
 # splits always win. EMI fields (expected amount + next due) are
 # planning metadata; no automatic debiting occurs.
 
-def _loan_totals(user_id, loan):
+def _loan_totals(user_id, loan, as_of=None):
     repaid_principal, repaid_interest = db.session.query(
         db.func.sum(LoanRepayment.principal_amount),
         db.func.sum(LoanRepayment.interest_amount),
-    ).filter(LoanRepayment.user_id == user_id, LoanRepayment.loan_id == loan.id).one()
+    ).filter(LoanRepayment.user_id == user_id, LoanRepayment.loan_id == loan.id,
+             LoanRepayment.date <= (as_of or date.max)).one()
     return repaid_principal or ZERO_MONEY, repaid_interest or ZERO_MONEY
 
 
@@ -874,8 +1004,8 @@ def _accrued_estimate(user_id, loan, outstanding_principal):
 
 
 def _loan_view(user_id, loan):
-    repaid_principal, repaid_interest = _loan_totals(user_id, loan)
-    outstanding = loan.principal_amount - repaid_principal
+    repaid_principal, repaid_interest = _loan_totals(user_id, loan, date.today())
+    outstanding = loan.principal_amount - repaid_principal if loan.start_date <= date.today() else ZERO_MONEY
     return dict(id=loan.id, name=loan.name, direction=loan.direction,
                 principalAmount=loan.principal_amount, annualRate=str(loan.annual_rate),
                 accountId=loan.account_id,
@@ -884,6 +1014,14 @@ def _loan_view(user_id, loan):
                 nextDue=loan.next_due.isoformat() if loan.next_due else None,
                 repaidPrincipal=repaid_principal, repaidInterest=repaid_interest,
                 outstandingPrincipal=outstanding,
+                repayments=[dict(id=r.id, accountId=r.account_id, date=r.date.isoformat(),
+                                 principal=r.principal_amount, interest=r.interest_amount,
+                                 amount=r.principal_amount + r.interest_amount)
+                            for r in LoanRepayment.query.filter_by(user_id=user_id, loan_id=loan.id)
+                            .order_by(LoanRepayment.date.desc(), LoanRepayment.id.desc())],
+                fees=[dict(id=t.id, date=t.date.isoformat(), amount=t.amount, accountId=t.account_id)
+                      for t in Transaction.query.filter_by(user_id=user_id, loan_fee_id=loan.id)
+                      .order_by(Transaction.date.desc())],
                 # Phase 2.5/2.6 completion: cash-basis estimate only.
                 accruedInterestEstimate=_accrued_estimate(user_id, loan, outstanding))
 
@@ -901,6 +1039,7 @@ def list_loans():
 @jwt_required()
 def save_loan(loan_id):
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     loan = None
     if loan_id is not None:
         loan = Loan.query.filter_by(id=loan_id, user_id=user_id).first_or_404()
@@ -933,12 +1072,19 @@ def save_loan(loan_id):
         emi = nonnegative_amount(emi_raw) if emi_raw not in (None, '') else None
         due_raw = data.get('nextDue', loan.next_due.isoformat() if loan and loan.next_due else None)
         next_due = date.fromisoformat(due_raw) if due_raw else None
-        User.query.filter_by(id=user_id).with_for_update().first()
         duplicate = Loan.query.filter_by(user_id=user_id, name=name)
         if loan is not None:
             duplicate = duplicate.filter(Loan.id != loan.id)
         if duplicate.first():
             return jsonify(error='A loan with this name already exists.'), 409
+        old_account = loan.account_id if loan else None
+        old_date = loan.start_date if loan else None
+        if next_due and next_due < start:
+            raise ValueError('Due date precedes the loan')
+        if loan and (start != old_date or direction != loan.direction) and (
+                LoanRepayment.query.filter_by(user_id=user_id, loan_id=loan.id).first() or
+                Transaction.query.filter_by(user_id=user_id, loan_fee_id=loan.id).first()):
+            raise ValueError('Cannot change start or direction after a repayment or fee')
         # Outstanding can never go negative after principal reduction.
         if loan is not None:
             repaid_principal, _ = _loan_totals(user_id, loan)
@@ -954,8 +1100,9 @@ def save_loan(loan_id):
         db.session.flush()
         # AUDIT-R1: editing principal/start date shifts derived balances;
         # neither the old nor the new account may drop below reserved.
-        if loan_id is not None:
-            assert_pocket_capacity(user_id, loan.account_id, min(start, date.today()))
+        assert_pocket_capacity(user_id, account_id, start)
+        if old_account:
+            assert_pocket_capacity(user_id, old_account, old_date)
         db.session.commit()
     except PocketCapacityError as error:
         db.session.rollback()
@@ -970,12 +1117,21 @@ def save_loan(loan_id):
 @jwt_required()
 def delete_loan(loan_id):
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     loan = Loan.query.filter_by(id=loan_id, user_id=user_id).first_or_404()
     repaid_principal, repaid_interest = _loan_totals(user_id, loan)
     if repaid_principal or repaid_interest or LoanRepayment.query.filter_by(
             user_id=user_id, loan_id=loan.id).first():
         return jsonify(error='Remove this loan’s repayments before deleting it.'), 409
+    if Transaction.query.filter_by(user_id=user_id, loan_fee_id=loan.id).first():
+        return jsonify(error='Remove linked fees before deleting this loan.'), 409
     db.session.delete(loan)
+    db.session.flush()
+    try:
+        assert_pocket_capacity(user_id, loan.account_id, loan.start_date)
+    except PocketCapacityError as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 409
     db.session.commit()
     return jsonify(message='Loan deleted')
 
@@ -984,17 +1140,21 @@ def delete_loan(loan_id):
 @jwt_required()
 def repay_loan(loan_id):
     user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
     loan = Loan.query.filter_by(id=loan_id, user_id=user_id).first_or_404()
     data = request.get_json()
     if not isinstance(data, dict):
         return jsonify(error='Expected a repayment object'), 400
     try:
+        from routes import _record_idempotency
+        key, fingerprint, prior = _receipt(user_id, data)
+        if prior:
+            return jsonify(id=prior.entry_id, idempotentReplay=True), 200
         account_id = owned_account_id(user_id, data.get('accountId', loan.account_id))
         if account_id is None:
             raise ValueError('Choose the account this repayment moves through')
         total = positive_amount(data.get('amount'))
         pay_date = date.fromisoformat(data.get('date', ''))
-        User.query.filter_by(id=user_id).with_for_update().first()
         # AUDIT-R1 (user decision 2026-12-12): interest is attributed to
         # the repayment date (cash basis). Nothing may be repaid before
         # the loan starts, and an out-of-order (backdated) repayment
@@ -1043,10 +1203,48 @@ def repay_loan(loan_id):
         from entry_changes import record_change as _rc3, snapshot as _snap3
         _rc3(user_id, 'loan_repayment', repayment.id, 'create', None, _snap3(repayment, 'loan_repayment'))
         assert_pocket_capacity(user_id, account_id, pay_date)
+        _record_idempotency(user_id, key, fingerprint, 'repay_loan', repayment.id)
         db.session.commit()
         return jsonify(id=repayment.id, loanId=loan.id, accountId=account_id,
                        principalAmount=principal_part, interestAmount=interest_part,
                        amount=total, date=pay_date.isoformat()), 201
+    except PocketCapacityError as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 409
+    except (TypeError, ValueError) as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 400
+
+
+@accounts_bp.post('/loans/<int:loan_id>/fees')
+@jwt_required()
+def loan_fee(loan_id):
+    user_id = get_jwt_identity()
+    User.query.filter_by(id=user_id).with_for_update().first()
+    loan = Loan.query.filter_by(id=loan_id, user_id=user_id, direction='borrowed').first_or_404()
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify(error='Expected fee details'), 400
+    try:
+        from routes import _record_idempotency
+        key, fingerprint, prior = _receipt(user_id, data)
+        if prior:
+            return jsonify(id=prior.entry_id, idempotentReplay=True), 200
+        account_id = owned_account_id(user_id, data.get('accountId'))
+        when = date.fromisoformat(data.get('date', ''))
+        if not account_id or when < loan.start_date:
+            raise ValueError('Choose a funding account and date on or after the loan start')
+        fee = Transaction(user_id=user_id, loan_fee_id=loan.id, account_id=account_id,
+                          category='Loan fees', payment_method='Loan', notes=loan.name,
+                          amount=positive_amount(data.get('amount')), date=when)
+        db.session.add(fee)
+        db.session.flush()
+        from entry_changes import record_change, snapshot
+        record_change(user_id, 'expense', fee.id, 'create', None, snapshot(fee, 'expense'))
+        assert_pocket_capacity(user_id, account_id, when)
+        _record_idempotency(user_id, key, fingerprint, 'loan_fee', fee.id)
+        db.session.commit()
+        return jsonify(id=fee.id), 201
     except PocketCapacityError as error:
         db.session.rollback()
         return jsonify(error=str(error)), 409

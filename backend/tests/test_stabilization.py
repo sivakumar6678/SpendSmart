@@ -808,6 +808,28 @@ class SpendSmartTests(unittest.TestCase):
         self.assertEqual(overview['categories'], [{'label': 'Travel', 'amount': '1.00'}])
         self.assertEqual(overview['incomeSources'], [{'label': 'Salary', 'amount': '2.00'}])
 
+    def test_refund_historical_pocket_conflict_rolls_back(self):
+        alice = self.login(self.register('refundcapacity'))
+        bank = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Bank', 'kind': 'bank', 'openingBalance': '100.00'})['id']
+        self.call('POST', 'add-expense', 200, headers=alice, json={
+            'category': 'Food', 'amount': '80.00', 'accountId': bank,
+            'date': '2025-03-01', 'paymentMethod': 'Cash'})
+        self.call('POST', 'add-income', 200, headers=alice, json={
+            'source': 'Salary', 'amount': '100.00', 'accountId': bank,
+            'date': '2025-03-10', 'paymentMethod': 'Cash'})
+        self.call('POST', 'savings-pockets', 201, headers=alice, json={
+            'accountId': bank, 'name': 'Rent', 'reservedAmount': '90.00'})
+        row = self.call('GET', 'get-user-expenses', 200, headers=alice)['recentExpenses'][0]
+        path = f"transactions/{row['id']}/refund"
+        before = self.call('GET', 'entry-changes', 200, headers=alice)
+        # On March 2 even the additional 10 leaves only 30 against 90 reserved.
+        self.call('POST', path, 409, headers=alice, json={'amount': '10', 'date': '2025-03-02'})
+        self.assertEqual(self.call('GET', 'entry-changes', 200, headers=alice), before)
+        self.assertEqual(self.call('GET', 'history?type=refund', 200, headers=alice)['total'], 0)
+        self.call('POST', path, 201, headers=alice, json={'amount': '10', 'date': '2025-03-11'})
+        self.assertEqual(self.call('GET', 'accounts', 200, headers=alice)['availableBalance'], '40.00')
+
     def test_expense_refund_nets_spending_and_restores_balance(self):
         # Checkpoint 2.3: a refund reduces spending (never income),
         # restores the linked account balance, is capped at the
@@ -1373,6 +1395,144 @@ class SpendSmartTests(unittest.TestCase):
         self.call('POST', f"loans/{loan['id']}/repayments", 201, headers=alice, json={
             'accountId': account, 'amount': '100.00', 'date': today.isoformat()})
         self.assertEqual(titles(), [{'Supplies'}] * 2)
+
+    def test_card_bills_and_plans_share_calendar_without_duplicates(self):
+        alice = self.login(self.register('billbridge'))
+        account = self.call('POST', 'accounts', 201, headers=alice, json={
+            'name': 'Bank', 'kind': 'bank', 'openingBalance': '500.00',
+        })['id']
+        card = self.call('POST', 'credit-cards', 201, headers=alice, json={
+            'name': 'HDFC', 'creditLimit': '1000.00', 'statementDay': 1,
+            'dueDay': 20, 'payLater': False,
+        })
+        self.call('POST', f"credit-cards/{card['id']}/charges", 201, headers=alice, json={
+            'category': 'Bills', 'amount': '75.00', 'date': '2025-12-15',
+        })
+        today = datetime.now().date()
+        due_date = today.replace(day=20).isoformat()
+        calendar = self.call('GET', f'calendar?month={today.month}&year={today.year}', 200, headers=alice)
+        card_events = [event for event in calendar['events'] if event['kind'] == 'card_due']
+        self.assertEqual(len(card_events), 1)
+        self.assertEqual((card_events[0]['title'], card_events[0]['amount'], card_events[0]['date']),
+                         ('HDFC bill', '75.00', due_date))
+        planned = self.call('GET', 'planned-expenses', 200, headers=alice)['planned']
+        card_plan = [row for row in planned if row.get('isCardBill')]
+        self.assertEqual(len(card_plan), 1)
+        self.assertEqual((card_plan[0]['title'], card_plan[0]['amount'], card_plan[0]['plannedDate']),
+                         ('HDFC bill', '75.00', due_date))
+
+        plan = self.call('POST', 'planned-expenses', 201, headers=alice, json={
+            'title': 'HDFC bill', 'category': 'Bills', 'amount': '75.00',
+            'plannedDate': due_date, 'accountId': account,
+            'notes': 'Card / Pay Later settlement planned from Accounts',
+        })
+        calendar = self.call('GET', f'calendar?month={today.month}&year={today.year}', 200, headers=alice)
+        self.assertFalse(any(event['kind'] == 'card_due' for event in calendar['events']))
+        self.assertEqual([event for event in calendar['events'] if event['kind'] == 'planned'][0]['refId'], plan['id'])
+        planned = self.call('GET', 'planned-expenses', 200, headers=alice)['planned']
+        self.assertFalse(any(row.get('isCardBill') for row in planned))
+        self.assertEqual([row for row in planned if row['id'] == plan['id']][0]['title'], 'HDFC bill')
+
+        path = f"planned-expenses/{plan['id']}"
+        self.call('POST', path + '/confirm', 409, headers=alice, json={})
+        linked = self.call('PUT', path, 200, headers=alice, json={'cardId': card['id']})
+        self.assertFalse(linked['needsCard'])
+
+    def test_planned_card_payment_reconciles_calendar_and_undo(self):
+        owner = self.login(self.register('payplan'))
+        other = self.login(self.register('otherplan'))
+        bank = self.call('POST', 'accounts', 201, headers=owner, json={
+            'name': 'Bank', 'kind': 'bank', 'openingBalance': '500.00'})['id']
+        card = self.call('POST', 'credit-cards', 201, headers=owner, json={
+            'name': 'Later', 'creditLimit': '300.00', 'statementDay': 1, 'dueDay': 20,
+            'payLater': True})['id']
+        today = datetime.now().date()
+        self.call('POST', f'credit-cards/{card}/charges', 201, headers=owner, json={
+            'amount': '100.00', 'category': 'Bills', 'date': (today.replace(day=1) - timedelta(days=1)).isoformat()})
+        draft = dict(title='Partial payment', category='Bills', amount='40.00',
+                     plannedDate=today.isoformat(), accountId=bank, cardId=card)
+        self.call('POST', 'planned-expenses', 400, headers=other, json=draft)
+        plan = self.call('POST', 'planned-expenses', 201, headers=owner, json=draft)
+        self.assertEqual(plan['cardId'], card)
+        self.call('POST', 'planned-expenses', 409, headers=owner, json=draft)
+        path = f"planned-expenses/{plan['id']}"
+        self.call('PUT', path, 200, headers=owner, json={'plannedDate': (today + timedelta(days=60)).isoformat()})
+        self.call('POST', path + '/confirm', 409, headers=owner, json={})
+        safe = self.call('GET', 'intelligence/safe-to-spend', 200, headers=owner)
+        self.assertEqual(safe['obligationsTotal'], '100.00')
+        self.call('PUT', path, 200, headers=owner, json={'plannedDate': today.isoformat()})
+        path = f"planned-expenses/{plan['id']}/confirm"
+        self.call('POST', path, 404, headers=other, json={})
+        calendar = self.call('GET', f'calendar?month={today.month}&year={today.year}', 200, headers=owner)
+        self.assertEqual(calendar['expectedOut'], '100.00')
+        self.assertEqual([e['amount'] for e in calendar['events'] if e['kind'] == 'card_due'], ['60.00'])
+        paid = self.call('POST', path, 200, headers=owner, json={})
+        self.assertIsNotNone(paid['cardPaymentId'])
+        self.assertIsNone(paid['transactionId'])
+        self.call('POST', path, 409, headers=owner, json={})
+
+        def check(balance, due, status):
+            self.assertEqual(self.call('GET', 'accounts', 200, headers=owner)['accounts'][0]['balance'], balance)
+            self.assertEqual(self.call('GET', 'credit-cards', 200, headers=owner)['cards'][0]['totalDue'], due)
+            self.assertEqual(self.call('GET', 'user-data', 200, headers=owner)['totalExpenses'], '100.00')
+            rows = self.call('GET', 'planned-expenses', 200, headers=owner)['planned']
+            row = next(r for r in rows if r['id'] == plan['id'])
+            self.assertEqual(row['status'], status)
+            return row
+
+        check('460.00', '60.00', 'confirmed')
+        backup = self.call('GET', 'backup/export', 200, headers=owner)
+        headers = {'X-CSRF-TOKEN': owner.get_cookie('spendsmart_csrf').value,
+                   'X-Backup-Confirmed': 'download-first'}
+        backup['tables']['planned_expenses'][0]['amount'] = '50.00'
+        self.assertEqual(owner.post('/api/backup/restore', json=backup, headers=headers).status_code, 400)
+        backup['tables']['planned_expenses'][0]['amount'] = '40.00'
+        self.assertEqual(owner.post('/api/backup/restore', json=backup, headers=headers).status_code, 200)
+        change = self.call('GET', 'entry-changes?kind=card_payment', 200, headers=owner)['items'][0]
+        newer = self.call('POST', 'planned-expenses', 201, headers=owner, json=draft)
+        self.call('POST', f"entry-changes/{change['id']}/undo", 409, headers=owner, json={})
+        self.call('POST', f"planned-expenses/{newer['id']}/cancel", 200, headers=owner, json={})
+        self.call('POST', f"entry-changes/{change['id']}/undo", 200, headers=owner, json={})
+        self.assertIsNone(check('500.00', '100.00', 'planned')['cardPaymentId'])
+        self.call('POST', f'credit-cards/{card}/payments', 201, headers=owner, json={
+            'amount': '80.00', 'date': today.isoformat(), 'accountId': bank})
+        self.call('POST', path, 409, headers=owner, json={})
+        self.assertTrue(check('420.00', '20.00', 'planned')['needsReview'])
+        self.call('PUT', f"planned-expenses/{plan['id']}", 200, headers=owner, json={'amount': '20.00'})
+        self.call('POST', 'savings-pockets', 201, headers=owner, json={
+            'accountId': bank, 'name': 'Reserve', 'reservedAmount': '415.00'})
+        self.call('POST', path, 409, headers=owner, json={})
+        check('420.00', '20.00', 'planned')
+
+    def test_plan_moves_between_calendar_months_and_links_to_one_expense(self):
+        owner = self.login(self.register('planowner'))
+        other = self.login(self.register('planother'))
+        self.call('POST', 'credit-cards', 201, headers=owner, json={
+            'name': 'Pay later', 'creditLimit': '500.00', 'statementDay': 5, 'dueDay': 25,
+            'payLater': True,
+        })
+        plan = self.call('POST', 'planned-expenses', 201, headers=owner, json={
+            'title': 'Materials', 'category': 'Shopping', 'amount': '80.45',
+            'plannedDate': '2026-12-31'})
+        path = f"planned-expenses/{plan['id']}"
+        self.call('DELETE', path, 404, headers=other)
+        self.call('POST', path + '/confirm', 404, headers=other, json={})
+        def calendar(month, year):
+            return self.call('GET', f'calendar?month={month}&year={year}', 200, headers=owner)
+        self.assertEqual(calendar(12, 2026)['expectedOut'], '80.45')
+        self.assertNotIn('card_due', {event['kind'] for event in calendar(12, 2026)['events']})
+        self.call('PUT', path, 200, headers=owner, json={'plannedDate': '2027-01-01', 'amount': '92.35'})
+        self.assertEqual(calendar(12, 2026)['events'], [])
+        january = calendar(1, 2027)
+        self.assertEqual(january['byDay']['2027-01-01'][0]['direction'], 'out')
+        self.assertEqual(january['expectedOut'], '92.35')
+        saved = self.call('POST', path + '/confirm', 200, headers=owner, json={})
+        self.assertEqual(calendar(1, 2027)['expectedOut'], '0.00')
+        self.assertEqual(calendar(1, 2027)['events'], [])
+        self.call('POST', path + '/cancel', 409, headers=owner, json={})
+        self.call('PUT', path, 409, headers=owner, json={'amount': '1.00'})
+        expenses = self.call('GET', 'get-user-expenses', 200, headers=owner)['recentExpenses']
+        self.assertEqual([(r['id'], r['amount']) for r in expenses], [(saved['transactionId'], '92.35')])
 
     def test_planned_expense_confirm_cancel_and_calendar(self):
         # Checkpoint 3.5: plans affect no totals; confirm creates exactly
@@ -2425,6 +2585,127 @@ class SpendSmartTests(unittest.TestCase):
         self.call('DELETE', f'adjustments/{adjustment_id}', 404, headers=alice)
         self.assertEqual(self.call('GET', 'adjustments/filter', 200, headers=bob)['adjustments'], [])
 
+    def test_balance_protection_grant_expiry_reset_and_isolation(self):
+        from models import BalancePin
+        owner = self.register('pinowner')
+        client = self.login(owner)
+        another = self.login(owner)
+        outsider = self.login(self.register('otherpin'))
+        args = dict(action='setup', password=owner['password'], pin='687213', minutes=2)
+        self.assertEqual(client.post('/api/pin/configure', json=args).status_code, 401)
+        self.call('POST', 'pin/configure', 200, headers=client, json=args)
+        self.assertEqual(self.call('GET', 'pin/status', 200, headers=client)['minutes'], 5)
+        with self.app.app_context():
+            row = BalancePin.query.one()
+            self.assertNotEqual(row.pin_hash, args['pin'])
+            self.assertTrue(row.pin_hash.startswith('$2'))
+        self.call('GET', 'session', 200, headers=client)
+        self.call('GET', 'accounts', 200, headers=outsider)
+        for route in ['accounts', 'overview', 'analytics', 'user-data', 'exports/accounts.csv',
+                      'backup/export', 'notifications', 'savings-pockets']:
+            result = self.call('GET', route, 423, headers=client)
+            self.assertEqual(set(result), {'error', 'balanceLocked'})
+        self.call('POST', 'accounts', 423, headers=client, json={'name': 'Locked'})
+        for i in range(5):
+            self.call('POST', 'pin/unlock', 403 if i < 4 else 429, headers=client, json={'pin': '000000'})
+        self.call('POST', 'pin/unlock', 429, headers=another, json=args)
+        with patch('balance_lock.time', **{'time.return_value': time.time() + 301}):
+            grant = self.call('POST', 'pin/unlock', 200, headers=client, json=args)['grant']
+        access = {'X-Balance-Grant': grant}
+        self.assertEqual(another.get('/api/accounts', headers=access).status_code, 423)
+        self.assertEqual(client.get('/api/accounts', headers=access).status_code, 200)
+        self.assertNotIn('balance_pins', client.get('/api/backup/export', headers=access).json['tables'])
+        with patch('balance_lock.time', **{'time.return_value': time.time() + 602}):
+            self.assertEqual(client.get('/api/accounts', headers=access).status_code, 423)
+        self.call('POST', 'pin/configure', 403, headers=client, json=dict(args, action='reset', password='bad'))
+        self.call('POST', 'pin/configure', 200, headers=client, json=dict(args, action='reset', pin='712845'))
+        self.call('POST', 'pin/unlock', 403, headers=client, json=args)
+        self.assertEqual(client.get('/api/accounts', headers=access).status_code, 423)
+        access['X-Balance-Grant'] = self.call('POST', 'pin/unlock', 200, headers=client, json={'pin': '712845'})['grant']
+        access['X-CSRF-TOKEN'] = client.get_cookie('spendsmart_csrf').value
+        self.assertEqual(client.post('/api/pin/activity', headers=access, json={}).status_code, 200)
+        self.assertEqual(client.post('/api/pin/configure', headers=access,
+                                    json=dict(args, action='change', pin='784592')).status_code, 200)
+        self.assertEqual(client.get('/api/accounts', headers=access).status_code, 423)
+        access['X-Balance-Grant'] = self.call('POST', 'pin/unlock', 200, headers=client, json={'pin': '784592'})['grant']
+        self.assertEqual(client.post('/api/pin/lock', headers=access, json={}).status_code, 200)
+        self.assertEqual(client.get('/api/accounts', headers=access).status_code, 423)
+
+    def test_moving_transfer_cannot_strand_old_or_undo_destination_pockets(self):
+        user = self.login(self.register('transferguard'))
+        def post(route, **data):
+            return self.call('POST', route, 201, headers=user, json=data)
+        bank, first, second = [post('accounts', kind='bank', name=name, openingBalance=amount)['id']
+                               for name, amount in [('Bank', '200'), ('First', '0'), ('Second', '0')]]
+        move = dict(fromAccountId=bank, toAccountId=first, amount='100', date='2026-01-01')
+        transfer = post('account-transfers', **move)
+        pocket = post('savings-pockets', name='Held', accountId=first, reservedAmount='80')
+        route = f"account-transfers/{transfer['id']}"
+        move['toAccountId'] = second
+        self.call('PUT', route, 409, headers=user, json=move)
+        self.call('DELETE', f"savings-pockets/{pocket['id']}", 200, headers=user)
+        self.call('PUT', route, 200, headers=user, json=move)
+        post('savings-pockets', name='Held', accountId=second, reservedAmount='80')
+        changes = self.call('GET', 'entry-changes?kind=transfer', 200, headers=user)['items']
+        edit = next(row for row in changes if row['action'] == 'update')
+        self.call('POST', f"entry-changes/{edit['id']}/undo", 409, headers=user, json={})
+        self.assertEqual(self.call('GET', 'account-transfers', 200, headers=user)['transfers'][0]['toAccountId'], second)
+
+    def test_debt_flow_replay_fees_and_month_end(self):
+        user = self.login(self.register('actualflow'))
+        other = self.login(self.register('otherflow'))
+        def post(route, **data):
+            return self.call('POST', route, 201, headers=user, json=data)
+        bank = post('accounts', name='Bank', kind='bank', openingBalance='100')['id']
+        card = post('credit-cards', name='Later', creditLimit='200', statementDay=31, dueDay=5, payLater=True)
+        self.assertTrue(card['payLater'])
+        path = f"credit-cards/{card['id']}"
+        charge = dict(cardId=card['id'], amount='150', category='Food', date='2026-01-30', paymentMethod='Pay Later')
+        self.call('POST', 'add-expense', 404, headers=other, json=charge)
+        self.call('POST', 'add-expense', 200, headers=user, json=charge)
+        bill = self.call('GET', path + '/statement?month=1&year=2026', 200, headers=user)
+        self.assertEqual((bill['closingOutstanding'], bill['dueDate']), ('150.00', '2026-02-05'))
+        feb = self.call('GET', path + '/statement?month=2&year=2026', 200, headers=user)
+        self.assertEqual((feb['cycleStart'], feb['cycleEnd']), ('2026-02-01', '2026-02-28'))
+        pay = dict(accountId=bank, amount='40', date='2026-02-02', idempotencyKey='retry')
+        post(path+'/payments', **pay)
+        self.assertTrue(self.call('POST', path+'/payments', 200, headers=user, json=pay)['idempotentReplay'])
+        from models import CreditCard
+        from accounts import _card_view
+        from datetime import date
+        with self.app.app_context():
+            saved = db.session.get(CreditCard, card['id'])
+            partial = _card_view(saved.user_id, saved, date(2026, 2, 3))
+            self.assertEqual((partial['totalDue'], partial['minimumDue'], partial['status']),
+                             (Decimal('110.00'), Decimal('0.00'), 'Partially paid'))
+        loan = post('loans', name='Test debt', direction='borrowed', principalAmount='500',
+                    accountId=bank, startDate='2026-02-01')
+        post(f"loans/{loan['id']}/repayments", accountId=bank, amount='55', principalAmount='50',
+             interestAmount='5', date='2026-02-03')
+        post(f"loans/{loan['id']}/fees", accountId=bank, amount='2.15', date='2026-02-03')
+        overview = self.call('GET', 'overview?month=2&year=2026', 200, headers=user)
+        analysis = self.call('GET', 'analytics?preset=monthly&month=2&year=2026', 200, headers=user)
+        self.assertEqual((overview['expenses'], overview['income']), ('7.15', '0.00'))
+        self.assertEqual(overview['cashFlow'], analysis['cashFlow'])
+        self.assertEqual(overview['cashFlow']['net'], '402.85')
+        self.assertEqual(overview['cashFlow']['debtChange'], '410.00')
+        self.assertEqual(self.call('GET', 'accounts', 200, headers=user)['accounts'][0]['balance'], '502.85')
+
+    def test_card_last_bill_matches_latest_closed_statement(self):
+        from datetime import date
+        alice = self.login(self.register('billedcard'))
+        card = self.call('POST', 'credit-cards', 201, headers=alice, json={
+            'name': 'Pay later', 'creditLimit': '1000.00', 'statementDay': 1, 'dueDay': 20})
+        today = date.today()
+        self.call('POST', f"credit-cards/{card['id']}/charges", 201, headers=alice, json={
+            'category': 'Food', 'amount': '17.25',
+            'date': today.replace(day=1).isoformat()})
+        listed = self.call('GET', 'credit-cards', 200, headers=alice)['cards'][0]
+        billed_date = date.fromisoformat(listed['billedDate'])
+        statement = self.call('GET', f"credit-cards/{card['id']}/statement?month={billed_date.month}&year={billed_date.year}", 200, headers=alice)
+        self.assertEqual(listed['billedAmount'], statement['closingOutstanding'])
+        self.assertEqual(listed['billedAmount'], '17.25')
+
     def test_card_statement_emi_and_fees_and_loan_projection(self):
         # Phase 2.5/2.6 completion: derived statement cycle; EMI
         # conversion never double-counts the charge; installment
@@ -2840,6 +3121,10 @@ class SpendSmartTests(unittest.TestCase):
         # spend itemization, transparent health score, pure simulator.
         import datetime as _dt
         class IntelJanuary(_dt.date):
+            # mysql-connector dispatches on the concrete type name.
+            def __new__(cls, *args):
+                return _dt.date(*args)
+
             @classmethod
             def today(cls):
                 return cls(2026, 1, 15)
@@ -2976,12 +3261,12 @@ class SpendSmartTests(unittest.TestCase):
         first = self.call('POST', 'add-expense', 200, headers=alice, json={
             'category': 'Food', 'amount': '10.00', 'date': '2026-01-06',
             'paymentMethod': 'Cash', 'accountId': account_id, 'idempotencyKey': key})
-        self.assertEqual(first['data']['id'], 2)
+        self.assertGreater(first['data']['id'], 0)
         replay = self.call('POST', 'add-expense', 200, headers=alice, json={
             'category': 'Food', 'amount': '10.00', 'date': '2026-01-06',
             'paymentMethod': 'Cash', 'accountId': account_id, 'idempotencyKey': key})
         self.assertTrue(replay['idempotentReplay'])
-        self.assertEqual(replay['data']['id'], 2)
+        self.assertEqual(replay['data']['id'], first['data']['id'])
         rows = self.call('GET', 'transactions/filter', 200, headers=alice)['transactions']
         self.assertEqual(len(rows), 2)
         # Cross-kind key reuse is rejected.

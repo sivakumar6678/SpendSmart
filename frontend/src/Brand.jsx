@@ -1,10 +1,10 @@
 import PropTypes from 'prop-types';
 import { Link } from 'react-router-dom';
-import TrendingUpRounded from '@mui/icons-material/TrendingUpRounded';
 
-export default function Brand({ to = '/', onClick }) {
-  return <Link to={to} className="spend-brand" onClick={onClick}>
-    <span className="spend-brand-mark"><TrendingUpRounded fontSize="small" /></span><span>SpendSmart</span>
+export default function Brand({ to = '/', onClick, compact = false }) {
+  return <Link to={to} className={`spend-brand${compact ? ' spend-brand-compact' : ''}`} onClick={onClick}>
+    <img className="spend-brand-icon" src="/spendsmart-logo.png" alt="" />
+    <span>SpendSmart</span>
   </Link>;
 }
-Brand.propTypes = { to: PropTypes.string, onClick: PropTypes.func };
+Brand.propTypes = { to: PropTypes.string, onClick: PropTypes.func, compact: PropTypes.bool };

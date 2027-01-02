@@ -114,6 +114,7 @@ class Transaction(db.Model):
     # card (liability), not paid from an account. Such rows have no
     # account_id; settlements are CreditCardPayment rows, never expenses.
     card_id = db.Column(db.Integer, db.ForeignKey('credit_cards.id'), nullable=True, index=True)
+    loan_fee_id = db.Column(db.Integer, db.ForeignKey('loans.id'), nullable=True)
     # Phase 2.2: subcategory (child Category of the expense category).
     # `category` stays the denormalized parent name for aggregates.
     subcategory_id = db.Column(db.Integer, db.ForeignKey('categories.id', ondelete='SET NULL'),
@@ -420,7 +421,8 @@ class CreditCard(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False, index=True)
     name = db.Column(db.String(80), nullable=False)
     credit_limit = db.Column(db.Numeric(18, 2), nullable=False)
-    statement_day = db.Column(db.Integer, nullable=False)  # 1..28
+    statement_day = db.Column(db.Integer, nullable=False)  # 1..31
+    pay_later = db.Column(db.Boolean, nullable=False, default=False, server_default='0')
     due_day = db.Column(db.Integer, nullable=False)  # 1..31
     # Phase 2.5 completion: minimum-due percentage for derived statements
     # (percent of closing outstanding, default 5).
@@ -584,6 +586,10 @@ class PlannedExpense(db.Model):
                            nullable=True, index=True)
     notes = db.Column(db.String(255), nullable=True)
     status = db.Column(db.String(10), nullable=False, default='planned')  # planned|confirmed|cancelled
+    # A card plan settles a liability and must never create a purchase.
+    card_id = db.Column(db.Integer, db.ForeignKey('credit_cards.id'), nullable=True)
+    card_payment_id = db.Column(db.Integer, db.ForeignKey('credit_card_payments.id'), nullable=True)
+    bill_date = db.Column(db.Date, nullable=True)
     transaction_id = db.Column(db.Integer, db.ForeignKey('transactions.id', ondelete='SET NULL'),
                                nullable=True)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -661,3 +667,15 @@ class IdempotencyKey(db.Model):
     entry_kind = db.Column(db.String(20), nullable=False)  # income | expense
     entry_id = db.Column(db.Integer, nullable=False)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class BalancePin(db.Model):
+    """Separate from login credentials and intentionally excluded from backups."""
+    __tablename__ = 'balance_pins'
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    pin_hash = db.Column(db.String(128), nullable=False)
+    minutes = db.Column(db.Integer, nullable=False)
+    failures = db.Column(db.Integer, nullable=False, default=0)
+    blocked_until = db.Column(db.BigInteger, nullable=False, default=0)
+    grant_hash = db.Column(db.String(64))
+    expires = db.Column(db.BigInteger, nullable=False, default=0)

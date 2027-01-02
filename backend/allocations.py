@@ -182,7 +182,7 @@ def _template_view(template):
 def _owned_income(user_id, income_id):
     if type(income_id) is not int:
         return None
-    return Income.query.filter_by(id=income_id, user_id=user_id).first()
+    return Income.query.filter_by(id=income_id, user_id=user_id).populate_existing().first()
 
 
 def _parse_desired_lines(user_id, data, income=None):
@@ -407,7 +407,7 @@ def update_allocation(allocation_id):
         # draft status — a racing approve/reject/delete must not be
         # overwritten by a stale edit.
         allocation = IncomeAllocation.query.filter_by(
-            id=allocation_id, user_id=user_id).with_for_update().first()
+            id=allocation_id, user_id=user_id).populate_existing().with_for_update().first()
         if allocation is None:
             db.session.rollback()
             return jsonify(error='Allocation not found'), 404
@@ -463,7 +463,7 @@ def approve_allocation(allocation_id):
         # one-approved-per-income (defense in depth against a racing
         # approve of a sibling draft).
         allocation = IncomeAllocation.query.filter_by(
-            id=allocation_id, user_id=user_id).with_for_update().first()
+            id=allocation_id, user_id=user_id).populate_existing().with_for_update().first()
         if allocation is None:
             db.session.rollback()
             return jsonify(error='Allocation not found'), 404
@@ -592,7 +592,7 @@ def reject_allocation(allocation_id):
     # AUDIT-R1: standard lock order + status re-check under lock.
     User.query.filter_by(id=user_id).with_for_update().first()
     allocation = IncomeAllocation.query.filter_by(
-        id=allocation_id, user_id=user_id).with_for_update().first()
+        id=allocation_id, user_id=user_id).populate_existing().with_for_update().first()
     if allocation is None or allocation.status != 'draft':
         db.session.rollback()
         return jsonify(error='Only draft allocations can be rejected.'), 409
@@ -614,7 +614,7 @@ def delete_allocation(allocation_id):
     # approve cannot be deleted out from under its applied effects.
     User.query.filter_by(id=user_id).with_for_update().first()
     allocation = IncomeAllocation.query.filter_by(
-        id=allocation_id, user_id=user_id).with_for_update().first()
+        id=allocation_id, user_id=user_id).populate_existing().with_for_update().first()
     if allocation is None or allocation.status == 'approved':
         db.session.rollback()
         return jsonify(error='Approved allocations are permanent records and cannot be deleted.'), 409

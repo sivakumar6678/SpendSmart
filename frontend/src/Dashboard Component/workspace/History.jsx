@@ -1,7 +1,7 @@
 import { useAppContext } from '../context/dashboardContext';
 import { useEffect, useState } from 'react';
-import { Alert, Button, MenuItem, TextField } from '@mui/material';
-import { Adjust, ArrowDownward, ArrowUpward, Replay, Search, SwapHoriz, Undo, VisibilityOff } from '@mui/icons-material';
+import { Alert, Button, Chip, MenuItem, Tab, Tabs, TextField } from '@mui/material';
+import { Add, Adjust, ArrowDownward, ArrowUpward, ChevronRight, Replay, Search, SwapHoriz, Undo, VisibilityOff } from '@mui/icons-material';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiService } from '../../services/api';
 import { toMinorUnits } from './money';
@@ -24,10 +24,14 @@ export default function History() {
   const { revision, wallet, owner } = useAppContext();
   // AUDIT-R3: savings-linked rows masked until explicitly revealed
   // this visit (same per-visit rule as Accounts).
-  const { showSavings, setShowSavings, masked } = useSavingsVisibility();
+  const { showSavings, setShowSavings, savingsPinDialog, masked } = useSavingsVisibility();
   const [params, setParams] = useSearchParams();
   const key = params.toString();
+  const activeFilterCount = ['q', 'type', 'accountId', 'label', 'method', 'tag', 'start', 'end', 'subcategory']
+    .filter(field => params.get(field)?.trim()).length;
   const [result, setResult] = useState(null);
+  const [activeView, setActiveView] = useState('transactions');
+  const [filterError, setFilterError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -42,6 +46,11 @@ export default function History() {
   const search = event => {
     event.preventDefault();
     const filters = new URLSearchParams(new FormData(event.currentTarget));
+    if (filters.get('start') && filters.get('end') && filters.get('start') > filters.get('end')) {
+      setFilterError('The to date must be on or after the from date.');
+      return;
+    }
+    setFilterError('');
     for (const field of ['q', 'type', 'start', 'end', 'tag', 'accountId', 'method', 'label']) {
       if (!filters.get(field)?.trim()) filters.delete(field);
     }
@@ -108,17 +117,31 @@ export default function History() {
   };
 
   return <>
-    <header className="ledger-heading">
-      <div><h1>Transaction history</h1><p>Find income, expenses and transfers in one place.</p></div>
-      <div className="ledger-controls">
-        <Button size="small" onClick={() => setShowSavings(value => !value)}>
-          {showSavings ? 'Hide savings' : 'Show savings balances'}
-        </Button>
+    {savingsPinDialog}
+    <header className="history-header">
+      <div><span className="history-eyebrow">YOUR MONEY JOURNAL</span><h1>Transactions</h1><p>Every movement, all in one place.</p></div>
+      <div className="history-header-actions">
+        <Button component={Link} to="/dashboard/income?new=1" variant="outlined" startIcon={<Add />}>Income</Button>
+        <Button component={Link} to="/dashboard/expenses?new=1" variant="contained" startIcon={<Add />}>Expense</Button>
       </div>
     </header>
+    <Tabs className="history-view-tabs" value={activeView}
+      onChange={(_event, value) => setActiveView(value)} aria-label="Transaction views" variant="scrollable" scrollButtons="auto">
+      <Tab value="transactions" label="Transaction history" id="history-tab-transactions" aria-controls="history-panel-transactions" />
+      <Tab value="changes" label="Recent changes" id="history-tab-changes" aria-controls="history-panel-changes" />
+    </Tabs>
+    <div role="tabpanel" id="history-panel-transactions" aria-labelledby="history-tab-transactions" hidden={activeView !== 'transactions'}>
     <section className="ledger-panel ledger-history-filters">
-      <form key={key} className="ledger-controls" aria-label="Filter transactions" onSubmit={search}>
-        <TextField label="Search transactions" name="q" size="small" defaultValue={params.get('q') || ''} inputProps={{ maxLength: 100 }} />
+      <div className="history-filter-heading"><div><span className="history-eyebrow">FIND A RECORD</span><h2>Filter transactions</h2></div>
+        <div className="history-filter-heading-actions">
+          {activeFilterCount > 0
+            ? <Chip size="small" color="primary" label={`${activeFilterCount} active filter${activeFilterCount === 1 ? '' : 's'}`} onDelete={() => { setFilterError(''); setParams({}); }} />
+            : <Chip size="small" variant="outlined" label="All transactions" />}
+          <Button size="small" onClick={() => setShowSavings(value => !value)}>{showSavings ? 'Hide savings' : 'Show savings balances'}</Button>
+        </div>
+      </div>
+      <form key={key} className="history-filter-form" aria-label="Filter transactions" onSubmit={search}>
+        <div className="history-filter-primary"><TextField label="Search transactions" name="q" size="small" defaultValue={params.get('q') || ''} inputProps={{ maxLength: 100 }} />
         <TextField select label="Type" name="type" size="small" defaultValue={params.get('type') || ''}>
           <MenuItem value="">All types</MenuItem>
           <MenuItem value="spending">Spending including refunds and interest</MenuItem>
@@ -130,41 +153,55 @@ export default function History() {
           <MenuItem value="">All accounts</MenuItem>
           {wallet?.accounts.map(a => <MenuItem key={a.id} value={String(a.id)}>{a.kind === 'savings' && !showSavings ? 'Savings (hidden)' : a.name}</MenuItem>)}
         </TextField>
+        </div>
+        <details className="history-advanced" open={['label', 'method', 'tag', 'subcategory'].some(field => params.has(field)) || undefined}>
+          <summary>More filters</summary>
+          <div className="history-filter-extra">
         {params.get('subcategory') && <input type="hidden" name="subcategory" value={params.get('subcategory')} />}
         <TextField name="label" label="Exact category or source" size="small" defaultValue={params.get('label') || ''} />
         <TextField name="method" label="Exact payment method" size="small" defaultValue={params.get('method') || ''} />
-        <input type="hidden" name="size" value={params.get('size') || '25'} />
-        <TextField label="From" name="start" size="small" type="date" defaultValue={params.get('start') || ''} InputLabelProps={{ shrink: true }} />
-        <TextField label="To" name="end" size="small" type="date" defaultValue={params.get('end') || ''} InputLabelProps={{ shrink: true }} />
+        <TextField label="From date" name="start" size="small" type="date" defaultValue={params.get('start') || ''} InputLabelProps={{ shrink: true }} error={Boolean(filterError)} />
+        <TextField label="To date" name="end" size="small" type="date" defaultValue={params.get('end') || ''} InputLabelProps={{ shrink: true }} error={Boolean(filterError)} />
         {/* Phase 2.2: exact tag filter (income/expense rows only). */}
         <TextField label="Tag" name="tag" size="small" defaultValue={params.get('tag') || ''} inputProps={{ maxLength: 50 }} />
-        <Button variant="contained" type="submit" startIcon={<Search />}>Search</Button>
-        {key && <Button onClick={() => setParams({})}>Clear</Button>}
+          </div>
+        </details>
+        <input type="hidden" name="size" value={params.get('size') || '25'} />
+        {filterError && <p className="history-filter-error" role="alert">{filterError}</p>}
+        <div className="history-filter-actions"><Button variant="contained" type="submit" startIcon={<Search />}>Apply filters</Button>
+        {key && <Button onClick={() => { setFilterError(''); setParams({}); }}>Clear filters</Button>}</div>
       </form>
     </section>
-    <section className="ledger-panel" aria-label="Transaction results">
+    <section className="ledger-panel history-results" aria-label="Transaction results">
+      <div className="history-section-heading"><div><span className="history-eyebrow">YOUR ACTIVITY</span><h2>Transaction history</h2></div>
+        {data && <span className="history-count">{data.total} {data.total === 1 ? 'record' : 'records'}</span>}</div>
       {error && <Alert severity="error">{error}</Alert>}
       {!data && !error && <LoadingIndicator label="Loading transaction history" />}
       {data && <>
         {!data.items.length && <EmptyState message="No matching transactions." />}
-        {data.items.map(row => {
+        {data.items.map((row, index) => {
           const { label, Icon, route, sign } = types[row.type];
           const hide = masked(row);
           const accountText = hide
             ? (row.destination ? `${SAVINGS_MASK} → ${SAVINGS_MASK}` : SAVINGS_MASK)
             : (row.destination ? `${row.account} → ${row.destination}` : row.label);
           const content = <>
-            <span className={`ledger-row-icon ${row.type}`}><Icon fontSize="small" /></span>
-            <span><strong>{accountText}</strong>
-              <small>{[row.date, label, row.subcategory, row.paymentMethod, !row.destination && !hide && row.account].filter(Boolean).join(' · ')}</small>
-              {row.notes && !hide && <small>{row.notes}</small>}
+            <span className={`history-type-icon ${row.type}`}><Icon fontSize="small" /></span>
+            <span className="history-row-main"><strong>{accountText}</strong>
+              <small>{[row.subcategory, row.paymentMethod, !row.destination && !hide && row.account].filter(Boolean).join(' · ') || label}</small>
+              {row.notes && !hide && <small className="history-row-note">{row.notes}</small>}
             </span>
-            <strong>{hide ? SAVINGS_MASK : `${sign}${money.format(row.type === 'refund' ? -toMinorUnits(row.amount) : row.amount)}`}</strong>
+            <span className="history-row-end"><strong className={`history-amount ${row.type}`}>{hide ? SAVINGS_MASK : `${sign}${money.format(row.type === 'refund' ? -toMinorUnits(row.amount) : row.amount)}`}</strong>
+              <small>{label}</small></span>
+            {route && <ChevronRight className="history-row-chevron" aria-hidden="true" fontSize="small" />}
           </>;
           const rowKey = `${row.type}-${row.id}`;
-          return route
-            ? <Link className="ledger-row" key={rowKey} to={`/dashboard/${route}?entry=${row.id}`}>{content}</Link>
-            : <div className="ledger-row" key={rowKey}>{content}</div>;
+          return <div key={rowKey}>
+            {(index === 0 || data.items[index - 1].date !== row.date) && <div className="history-date"><time dateTime={row.date}>{new Date(row.date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</time></div>}
+            {route
+              ? <Link className="history-row" to={`/dashboard/${route}?entry=${row.id}`}>{content}</Link>
+              : <div className="history-row">{content}</div>}
+          </div>;
         })}
         <nav aria-label="History pages" className="record-pages">
           <span aria-live="polite">{data.total} matches</span>
@@ -182,10 +219,12 @@ export default function History() {
         </nav>
       </>}
     </section>
-    <section className="ledger-panel" aria-label="Recent changes">
-      <h2>Recent changes</h2>
-      <p>Every create, edit and delete is recorded here. Undo applies a compensating change; history is never rewritten. Hide only removes a row from this browser view.</p>
-      <div className="ledger-controls" style={{ marginBottom: 12 }}>
+    </div>
+    <div role="tabpanel" id="history-panel-changes" aria-labelledby="history-tab-changes" hidden={activeView !== 'changes'}>
+    <section className="ledger-panel history-changes" aria-label="Recent changes">
+      <div className="history-section-heading"><div><span className="history-eyebrow">AUDIT TRAIL</span><h2>Recent changes</h2></div></div>
+      <p>Review recorded changes and undo an eligible action. Hiding a change only removes it from this browser view.</p>
+      <div className="ledger-controls" style={{ margin: '16px 0' }}>
         <TextField select size="small" label="Change type" value={changeKind} onChange={event => { setChangeKind(event.target.value); setChangePage(1); }}>
           <MenuItem value="">All changes</MenuItem>
           {['income', 'expense', 'adjustment', 'transfer', 'card_payment', 'loan_repayment', 'emi_payment'].map(kind => <MenuItem key={kind} value={kind}>{kind.replace('_', ' ')}</MenuItem>)}
@@ -212,5 +251,6 @@ export default function History() {
         </nav>}
       </>}
     </section>
+    </div>
   </>;
 }

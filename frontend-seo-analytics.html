@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="SpendSmart analytics — financial insights, trends, forecasts and net worth analysis.">
+  <meta name="keywords" content="expense tracker analytics, financial insights, trends, net worth, forecasts, spending analysis">
+  <meta name="author" content="Sivakumar Chandragari">
+
+  <!-- SEO Meta Tags -->
+  <title>SpendSmart Analytics — Financial Insights</title>
+  <meta name="theme-color" content="#69508C">
+
+  <!-- Open Graph / Facebook -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="SpendSmart Analytics — Financial Insights">
+  <meta property="og:description" content="Financial insights, trends, forecasts and net worth analysis.">
+  <meta property="og:url" content="https://spendsmart.local/dashboard/analytics">
+  <meta property="og:site_name" content="SpendSmart">
+  <meta property="og:image" content="/icon-512.png">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:card" content="summary_large_image">
+
+  <!-- Twitter -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SpendSmart Analytics — Financial Insights">
+  <meta name="twitter:description" content="Financial insights, trends, forecasts and net worth analysis.">
+  <meta name="twitter:image" content="/icon-512.png">
+  <meta name="twitter:creator" content="@sivakumar_csk66">
+  <meta name="twitter:site" content="@SpendSmartApp">
+
+  <!-- Schema.org Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "SpendSmart Analytics",
+    "description": "Financial insights, trends, forecasts and net worth analysis.",
+    "url": "https://spendsmart.local/dashboard/analytics",
+    "isPartOf": {
+      "@type": "WebApplication",
+      "name": "SpendSmart",
+      "url": "https://spendsmart.local"
+    }
+  }
+  </script>
+
+  <!-- Web App Manifest -->
+  <link rel="manifest" href="/manifest.webmanifest">
+
+  <!-- CSS -->
+  <style>
+    :root {
+      --primary-color: #69508C;
+      --secondary-color: #47768B;
+      --background-bg: #FAF8F2;
+      --surface-color: #FFFFFF;
+      --text-primary: #30283D;
+      --text-secondary: #665D6E;
+      --accent: #FF6B6B;
+      --success: #48BB78;
+      --warning: #F6C40E;
+      --error: #FF595E;
+      --info: #63B3ED;
+
+      --note-peach: #FFDDC1;
+      --note-yellow: #F7E3A9;
+      --note-blue: #CDE8F7;
+      --note-lavender: #E8DFF7;
+      --note-cream: #FFF4CC;
+      --note-grey: #D3D3D3;
+    }
+
+    [data-theme="dark"] {
+      --background-bg: #2D3748;
+      --surface-color: #4A5568;
+      --text-primary: #F7FAFC;
+      --text-secondary: #A0AEC0;
+      --primary-color: #63B3ED;
+      --secondary-color: #818CF8;
+    }
+
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: var(--background-bg);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.6;
+    }
+
+    /* Skip link */
+    .skip-link {
+      position: absolute;
+      left: -999px;
+      top: auto;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      padding: 0;
+      white-space: nowrap;
+      z-index: 1000;
+    }
+    .skip-link:focus {
+      position: fixed;
+      left: 20px;
+      top: 20px;
+      width: auto;
+      height: auto;
+      padding: 8px 16px;
+      background: var(--primary-color);
+      color: white;
+      z-index: 1000;
+    }
+
+    /* Focus visible */
+    *:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+
+    /* Layout */
+    .page-wrapper {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0 1rem;
+    }
+
+    /* Page header */
+    .analytics-header {
+      padding: 2rem 0;
+      margin-bottom: 2rem;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .analytics-title {
+      font-size: 2rem;
+      font-weight: 700;
+      margin: 0 0 0.5rem 0;
+    }
+
+    .analytics-subtitle {
+      color: var(--text-secondary);
+      font-size: 1rem;
+    }
+
+    /* Financial metric cards */
+    .insight-card {
+      background: var(--surface-color);
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    }
+
+    .insight-card-title {
+      font-size: 0.875rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+      margin-bottom: 0.75rem;
+    }
+
+    .insight-card-value {
+      font-size: 2rem;
+      font-weight: 700;
+    }
+
+    .insight-card-value-positive {
+      color: var(--success);
+    }
+
+    .insight-card-value-negative {
+      color: var(--error);
+    }
+
+    .insight-card-value-neutral {
+      color: var(--text-secondary);
+    }
+
+    /* Charts */
+    .chart-wrapper {
+      background: var(--surface-color);
+      border-radius: 8px;
+      padding: 2rem;
+      margin-bottom: 2rem;
+    }
+
+    .chart-placeholder {
+      background: var(--surface-color);
+      border-radius: 8px;
+      padding: 3rem;
+      text-align: center;
+      color: var(--text-secondary);
+      min-height: 250px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Trend indicators */
+    .trend-indicator {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.875rem;
+    }
+
+    .trend-icon-positive {
+      color: var(--success);
+    }
+
+    .trend-icon-negative {
+      color: var(--error);
+    }
+
+    .trend-icon-neutral {
+      color: var(--text-secondary);
+    }
+
+    /* Table */
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+      margin-top: 1rem;
+    }
+
+    .data-table th {
+      padding: 0.75rem 1rem;
+      border-bottom: 2px solid var(--primary-color);
+      color: var(--text-secondary);
+      font-weight: 600;
+      text-align: left;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .data-table td {
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .data-table tr:hover td {
+      background: rgba(105, 80, 140, 0.03);
+    }
+
+    /* Net worth timeline */
+    .net-worth-entry {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.75rem 0;
+      border-bottom: 1px solid #f1f1f1;
+    }
+
+    .net-worth-label {
+      font-size: 0.875rem;
+    }
+
+    .net-worth-value {
+      font-family: 'Roboto Mono', monospace;
+      font-size: 1.25rem;
+      font-weight: 600;
+    }
+
+    .net-worth-value-positive {
+      color: var(--success);
+    }
+
+    .net-worth-value-negative {
+      color: var(--error);
+    }
+
+    /* Forecast items */
+    .forecast-item {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 1rem;
+      padding: 0.75rem 0;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .forecast-label {
+      font-size: 0.875rem;
+    }
+
+    .forecast-value {
+      font-family: 'Roboto Mono', monospace;
+      font-size: 1.1rem;
+      color: var(--primary-color);
+    }
+
+    .forecast-change {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+
+    /* Reduced motion */
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition-duration: 0s !important;
+        animation-duration: 0s !important;
+        animation-iteration-count: 1 !important;
+      }
+    }
+
+    /* Accessible links */
+    a {
+      color: var(--primary-color);
+      text-decoration: none;
+    }
+
+    a:hover {
+      color: var(--secondary-color);
+    }
+  </style>
+</head>
+<body>
+  <!-- Skip to content link -->
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <main id="main-content">
+    <div class="page-wrapper">
+      <header class="analytics-header">
+        <h1 class="analytics-title">Financial Analytics</h1>
+        <p class="analytics-subtitle">Insights, trends, forecasts and net worth analysis.</p>
+      </header>
+
+      <!-- Key Insights -->
+      <section aria-labelledby="insights-heading">
+        <h2 id="insights-heading" class="sr-only" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;">Key Financial Insights</h2>
+
+        <div class="insight-card">
+          <div class="insight-card-title">Current Month Net Worth</div>
+          <div class="insight-card-value insight-card-value-positive">₹85,420</div>
+        </div>
+
+        <div class="insight-card">
+          <div class="insight-card-title">Month-over-Month Change</div>
+          <div class="insight-card-value insight-card-value-positive">+₹4,200</div>
+        </div>
+
+        <div class="insight-card">
+          <div class="insight-card-title">Savings Rate</div>
+          <div class="insight-card-value insight-card-value-neutral">23%</div>
+        </div>
+
+        <div class="insight-card">
+          <div class="insight-card-title">Projected Annual Income</div>
+          <div class="insight-card-value insight-card-value-neutral">₹6,12,000</div>
+        </div>
+      </section>
+
+      <!-- Charts -->
+      <section aria-labelledby="charts-heading-2">
+        <h2 id="charts-heading-2">Spending Trends</h2>
+        <div class="chart-wrapper">
+          <div class="chart-placeholder">Spending trend chart</div>
+        </div>
+      </section>
+
+      <!-- Category Trends -->
+      <section aria-labelledby="category-trends-heading">
+        <h2 id="category-trends-heading">Category Trends</h2>
+        <div class="insight-card">
+          <div class="insight-card-title">Top Spending Categories</div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Category</th>
+                <th scope="col">Current Month</th>
+                <th scope="col">Previous Month</th>
+                <th scope="col">Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Food & Dining</th>
+                <td>₹6,500</td>
+                <td>₹5,800</td>
+                <td class="forecast-change"><span class="trend-icon-positive">▲</span> +12.1%</td>
+              </tr>
+              <tr>
+                <th scope="row">Transport</th>
+                <td>₹2,800</td>
+                <td>₹3,100</td>
+                <td class="forecast-change"><span class="trend-icon-neutral">•</span> -9.7%</td>
+              </tr>
+              <tr>
+                <th scope="row">Shopping</th>
+                <td>₹4,200</td>
+                <td>₹3,500</td>
+                <td class="forecast-change"><span class="trend-icon-positive">▲</sup> +20.0%</td>
+              </tr>
+              <tr>
+                <th scope="row">Entertainment</th>
+                <td>₹2,100</td>
+                <td>₹2,400</td>
+                <td class="forecast-change"><span class="trend-icon-negative">▼</span> -12.5%</td>
+              </tr>
+              <tr>
+                <th scope="row">Savings</th>
+                <td>₹5,000</td>
+                <td>₹4,800</td>
+                <td class="forecast-change"><span class="trend-icon-positive">▲</span> +4.2%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Net Worth Timeline -->
+      <section aria-labelledby="net-worth-heading">
+        <h2 id="net-worth-heading">Net Worth Timeline</h2>
+        <div style="font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 1rem;">
+          Track your financial progress over time.
+        </div>
+        <div style="max-height: 300px; overflow-y: auto;">
+          <div class="net-worth-entry">
+            <span class="net-worth-label">Jan 2024</span>
+            <span class="net-worth-value insight-card-value-positive">₹72,000</span>
+          </div>
+          <div class="net-worth-entry">
+            <span class="net-worth-label">Feb 2024</span>
+            <span class="net-worth-value insight-card-value-positive">₹75,500</span>
+          </div>
+          <div class="net-worth-entry">
+            <span class="net-worth-label">Mar 2024</span>
+            <span class="net-worth-value insight-card-value-neutral">₹78,200</span>
+          </div>
+          <div class="net-worth-entry">
+            <span class="net-worth-label">Apr 2024</span>
+            <span class="net-worth-value insight-card-value-positive">₹82,100</span>
+          </div>
+          <div class="net-worth-entry">
+            <span class="net-worth-label">May 2024</span>
+            <span class="net-worth-value insight-card-value-positive">₹85,420</span>
+          </div>
+          <div class="net-worth-entry">
+            <span class="net-worth-label">Jun 2024</span>
+            <span class="net-worth-value">₹83,000</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Forecast -->
+      <section aria-labelledby="forecast-heading">
+        <h2 id="forecast-heading">Financial Forecast</h2>
+        <div style="font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 1rem;">
+          Projections based on current spending patterns.
+        </div>
+        <div style="font-family: 'Roboto Mono', monospace;">
+          <div class="forecast-item">
+            <span class="forecast-label">Projected net worth (Dec 2024)</span>
+            <span class="forecast-value insight-card-value-positive">₹95,000</span>
+          </div>
+          <div class="forecast-item">
+            <span class="forecast-label">Projected monthly savings</span>
+            <span class="forecast-value insight-card-value-positive">₹5,000</span>
+          </div>
+          <div class="forecast-item">
+            <span class="forecast-label">Breakeven point</span>
+            <span class="forecast-value insight-card-value-neutral">3 more months</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer style="margin-top: 2rem; padding-top: 2rem; border-top: 1px solid #e2e8f0; color: var(--text-secondary);">
+    <div class="page-wrapper">
+      <p>&copy; {new Date().getFullYear()} SIVA KUMAR. All rights reserved.</p>
+    </div>
+  </footer>
+</body>
+</html>

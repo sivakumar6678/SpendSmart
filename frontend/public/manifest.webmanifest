@@ -1,13 +1,31 @@
 {
   "name": "SpendSmart",
   "short_name": "SpendSmart",
-  "description": "Personal finance tracking — accounts, budgets, goals, cards and loans.",
-  "start_url": "/",
+  "description": "Track accounts, income, expenses, budgets, savings goals, cards and loans.",
+  "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",
   "background_color": "#FAF8F2",
   "theme_color": "#69508C",
   "icons": [
-    { "src": "/vite.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
-  ]
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "/"
 }

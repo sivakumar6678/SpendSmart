@@ -35,6 +35,7 @@ function Login_Register() {
     // UI State
     const [showPassword, setShowPassword] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [formKey, setFormKey] = useState(0);
     const [snackbar, setSnackbar] = useState({
         open: false,
         message: '',
@@ -58,6 +59,7 @@ function Login_Register() {
 
     const handleToggleMode = (mode) => {
         setUseRecoveryCode(false);
+        setShowPassword(false);
         setRecoveryCode('');
         setFormData({
             email: '',
@@ -68,6 +70,7 @@ function Login_Register() {
             newPassword: '',
             confirmNewPassword: ''
         });
+        setFormKey(prev => prev + 1);
 
         if (mode === 'login') {
             setIsLogin(true);
@@ -150,7 +153,6 @@ function Login_Register() {
             }
 
         } catch (error) {
-            console.error(error);
             showNotification(error.message, "error");
         } finally {
             setLoading(false);
@@ -175,162 +177,183 @@ function Login_Register() {
     };
 
     const renderForm = () => {
-        if (isChangingPassword) {
-            return (
-                <>
-                    <Typography variant="h4" fontWeight="700" color="primary" sx={{ mb: 1 }}>Change Password</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>Enter your email and verify your identity to change your password</Typography>
-
-                    <TextField
-                        fullWidth label="Email Address" name="email" type="email"
-                        value={formData.email} onChange={handleChange} margin="normal" required
-                        InputProps={{ startAdornment: <InputAdornment position="start"><EmailIcon color="action" /></InputAdornment> }}
-                    />
-                    <Link component="button" type="button" onClick={() => setUseRecoveryCode(value => !value)}>
-                        {useRecoveryCode ? 'Use current password' : 'Use an email recovery code'}
-                    </Link>
-                    {useRecoveryCode ? (
-                        <>
-                            <Button type="button" disabled={loading || !formData.email} onClick={requestRecoveryCode}>Send code</Button>
-                            <TextField fullWidth label="Recovery Code" value={recoveryCode}
-                                onChange={(event) => setRecoveryCode(event.target.value)} margin="normal" required />
-                        </>
-                    ) : (
-                        <TextField fullWidth label="Current Password" name="password" type="password"
-                            autoComplete="current-password" value={formData.password}
-                            onChange={handleChange} margin="normal" required />
-                    )}
-                    <TextField
-                        fullWidth label="New Password" name="newPassword" type={showPassword ? "text" : "password"}
-                        value={formData.newPassword} onChange={handleChange} margin="normal" required
-                        InputProps={{
-                            startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment>,
-                            endAdornment: <InputAdornment position="end"><IconButton onClick={() => setShowPassword(!showPassword)}>{showPassword ? <VisibilityOff /> : <Visibility />}</IconButton></InputAdornment>
-                        }}
-                    />
-                    <TextField
-                        fullWidth label="Confirm Password" name="confirmNewPassword" type="password"
-                        value={formData.confirmNewPassword} onChange={handleChange} margin="normal" required
-                        InputProps={{ startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment> }}
-                    />
-
-                    <Button type="submit" fullWidth variant="contained" size="large" sx={{ mt: 3, mb: 2 }} disabled={loading}>
-                        {loading ? 'Processing...' : 'Change Password'}
-                    </Button>
-
-                    <Box textAlign="center">
-                        <Link component="button" type="button" variant="body2" onClick={() => handleToggleMode('login')} underline="hover">
-                            Back to Login
-                        </Link>
-                    </Box>
-                </>
-            );
-        }
-
-        if (isLogin) {
-            return (
-                <>
-                    <Typography variant="h4" fontWeight="700" color="primary" sx={{ mb: 1 }}>Welcome Back!</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>Please sign in to continue</Typography>
-
-                    <TextField
-                        fullWidth label="Email Address" name="email" type="email"
-                        value={formData.email} onChange={handleChange} margin="normal" required
-                        InputProps={{ startAdornment: <InputAdornment position="start"><EmailIcon color="action" /></InputAdornment> }}
-                    />
-                    <TextField
-                        fullWidth label="Password" name="password" type={showPassword ? "text" : "password"}
-                        value={formData.password} onChange={handleChange} margin="normal" required
-                        InputProps={{
-                            startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment>,
-                            endAdornment: <InputAdornment position="end"><IconButton onClick={() => setShowPassword(!showPassword)}>{showPassword ? <VisibilityOff /> : <Visibility />}</IconButton></InputAdornment>
-                        }}
-                    />
-
-                    <Box display="flex" justifyContent="flex-end" sx={{ mt: 1 }}>
-                        <Link component="button" type="button" variant="body2" onClick={() => handleToggleMode('change-password')} underline="hover">
-                            Change Password
-                        </Link>
-                    </Box>
-
-                    <Button type="submit" fullWidth variant="contained" size="large" sx={{ mt: 3, mb: 2 }} disabled={loading}>
-                        {loading ? 'Signing In...' : 'Sign In'}
-                    </Button>
-
-                    <Box textAlign="center">
-                        <Typography variant="body2" color="text.secondary">
-                            Don&apos;t have an account? {' '}
-                            <Link component="button" type="button" variant="body2" fontWeight="600" onClick={() => handleToggleMode('signup')} underline="hover">
-                                Sign Up
-                            </Link>
-                        </Typography>
-                    </Box>
-                </>
-            );
-        }
-
         return (
-            <>
-                <Typography variant="h4" fontWeight="700" color="primary" sx={{ mb: 1 }}>Create Account</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>Join SpendSmart today</Typography>
+            <Box key={formKey} sx={{
+                animation: 'fadeInUp 0.4s ease-out both',
+            }}>
+                {isChangingPassword ? (
+                    <>
+                        <Typography component="h1" variant="h4" fontWeight="700" color="primary" sx={{ mb: 1, textAlign: 'center' }}>Change Password</Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 3, textAlign: 'center' }}>Enter your email and verify your identity to change your password</Typography>
 
-                <Grid container spacing={2}>
-                    <Grid item xs={6}>
                         <TextField
-                            fullWidth label="Username" name="username"
-                            value={formData.username} onChange={handleChange} margin="dense" required
-                            InputProps={{ startAdornment: <InputAdornment position="start"><PersonIcon color="action" /></InputAdornment> }}
+                            fullWidth label="Email Address" name="email" type="email"
+                            id="changepassword-email"
+                            value={formData.email} onChange={handleChange} margin="normal" required
+                            autoComplete="email"
+                            InputProps={{ startAdornment: <InputAdornment position="start"><EmailIcon color="action" /></InputAdornment> }}
                         />
-                    </Grid>
-                    <Grid item xs={6}>
-                        <TextField
-                            fullWidth label="Full Name" name="fullName"
-                            value={formData.fullName} onChange={handleChange} margin="dense" required
-                        />
-                    </Grid>
-                </Grid>
-
-                <TextField
-                    fullWidth label="Email Address" name="email" type="email"
-                    value={formData.email} onChange={handleChange} margin="dense" required
-                    InputProps={{ startAdornment: <InputAdornment position="start"><EmailIcon color="action" /></InputAdornment> }}
-                />
-                <TextField
-                    fullWidth label="Password" name="password" type={showPassword ? "text" : "password"}
-                    value={formData.password} onChange={handleChange} margin="dense" required
-                    InputProps={{
-                        startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment>,
-                        endAdornment: <InputAdornment position="end"><IconButton onClick={() => setShowPassword(!showPassword)}>{showPassword ? <VisibilityOff /> : <Visibility />}</IconButton></InputAdornment>
-                    }}
-                />
-                <TextField
-                    fullWidth label="Confirm Password" name="confirmPassword" type="password"
-                    value={formData.confirmPassword} onChange={handleChange} margin="dense" required
-                    InputProps={{ startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment> }}
-                />
-
-                <Button type="submit" fullWidth variant="contained" color="secondary" size="large" sx={{ mt: 3, mb: 2 }} disabled={loading}>
-                    {loading ? 'Creating Account...' : 'Sign Up'}
-                </Button>
-
-                <Box textAlign="center">
-                    <Typography variant="body2" color="text.secondary">
-                        Already have an account? {' '}
-                        <Link component="button" type="button" variant="body2" fontWeight="600" onClick={() => handleToggleMode('login')} underline="hover">
-                            Sign In
+                        <Link component="button" type="button" onClick={() => setUseRecoveryCode(value => !value)} sx={{ mb: 2, display: 'block', textAlign: 'center' }}>
+                            {useRecoveryCode ? 'Use current password' : 'Use an email recovery code'}
                         </Link>
-                    </Typography>
-                </Box>
-            </>
+                        {useRecoveryCode ? (
+                            <>
+                                <Button type="button" disabled={loading || !formData.email} onClick={requestRecoveryCode} fullWidth sx={{ mb: 2 }}>Send code</Button>
+                                <TextField fullWidth label="Recovery Code" value={recoveryCode}
+                                    id="changepassword-recovery"
+                                    onChange={(event) => setRecoveryCode(event.target.value)} margin="normal" required />
+                            </>
+                        ) : (
+                            <TextField fullWidth label="Current Password" name="password" type={showPassword ? "text" : "password"}
+                                id="changepassword-current"
+                                autoComplete="current-password" value={formData.password}
+                                onChange={handleChange} margin="normal" required />
+                        )}
+                        <TextField
+                            fullWidth label="New Password" name="newPassword" type={showPassword ? "text" : "password"}
+                            id="changepassword-new"
+                            value={formData.newPassword} onChange={handleChange} margin="normal" required
+                            autoComplete="new-password"
+                            InputProps={{
+                                startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment>,
+                                endAdornment: <InputAdornment position="end"><IconButton aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <VisibilityOff /> : <Visibility />}</IconButton></InputAdornment>
+                            }}
+                        />
+                        <TextField
+                            fullWidth label="Confirm Password" name="confirmNewPassword" type={showPassword ? "text" : "password"}
+                            id="changepassword-confirm"
+                            value={formData.confirmNewPassword} onChange={handleChange} margin="normal" required
+                            autoComplete="new-password"
+                            InputProps={{ startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment> }}
+                        />
+
+                        <Button type="submit" fullWidth variant="contained" size="large" sx={{ mt: 3, mb: 2 }} disabled={loading}>
+                            {loading ? 'Processing...' : 'Change Password'}
+                        </Button>
+
+                        <Box textAlign="center">
+                            <Link component="button" type="button" variant="body2" onClick={() => handleToggleMode('login')} underline="hover">
+                                Back to Login
+                            </Link>
+                        </Box>
+                    </>
+                ) : isLogin ? (
+                    <>
+                        <Typography component="h1" variant="h4" fontWeight="700" color="primary" sx={{ mb: 1, textAlign: 'center' }}>Welcome Back!</Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 3, textAlign: 'center' }}>Please sign in to continue</Typography>
+
+                        <TextField
+                            fullWidth label="Email Address" name="email" type="email"
+                            id="login-email"
+                            value={formData.email} onChange={handleChange} margin="normal" required
+                            autoComplete="email"
+                            InputProps={{ startAdornment: <InputAdornment position="start"><EmailIcon color="action" /></InputAdornment> }}
+                            aria-describedby="login-email-hint"
+                        />
+                        <span id="login-email-hint" className="sr-only">Enter your registered email address</span>
+                        <TextField
+                            fullWidth label="Password" name="password" type={showPassword ? "text" : "password"}
+                            id="login-password"
+                            value={formData.password} onChange={handleChange} margin="normal" required
+                            autoComplete="current-password"
+                            InputProps={{
+                                startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment>,
+                                endAdornment: <InputAdornment position="end"><IconButton aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <VisibilityOff /> : <Visibility />}</IconButton></InputAdornment>
+                            }}
+                        />
+
+                        <Box display="flex" justifyContent="flex-end" sx={{ mt: 1 }}>
+                            <Link component="button" type="button" variant="body2" onClick={() => handleToggleMode('change-password')} underline="hover">
+                                Change Password
+                            </Link>
+                        </Box>
+
+                        <Button type="submit" fullWidth variant="contained" size="large" sx={{ mt: 3, mb: 2 }} disabled={loading}>
+                            {loading ? 'Signing In...' : 'Sign In'}
+                        </Button>
+
+                        <Box textAlign="center">
+                            <Typography variant="body2" color="text.secondary">
+                                Don&apos;t have an account? {' '}
+                                <Link component="button" type="button" variant="body2" fontWeight="600" onClick={() => handleToggleMode('signup')} underline="hover">
+                                    Sign Up
+                                </Link>
+                            </Typography>
+                        </Box>
+                    </>
+                ) : (
+                    <>
+                        <Typography component="h1" variant="h4" fontWeight="700" color="primary" sx={{ mb: 1, textAlign: 'center' }}>Create Account</Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 3, textAlign: 'center' }}>Join SpendSmart today</Typography>
+
+                        <Grid container spacing={2}>
+                            <Grid item xs={12} sm={6}>
+                                <TextField
+                                    fullWidth label="Username" name="username"
+                                    id="signup-username"
+                                    value={formData.username} onChange={handleChange} margin="dense" required
+                                    InputProps={{ startAdornment: <InputAdornment position="start"><PersonIcon color="action" /></InputAdornment> }}
+                                />
+                            </Grid>
+                            <Grid item xs={12} sm={6}>
+                                <TextField
+                                    fullWidth label="Full Name" name="fullName"
+                                    id="signup-fullname"
+                                    value={formData.fullName} onChange={handleChange} margin="dense" required
+                                />
+                            </Grid>
+                        </Grid>
+
+                        <TextField
+                            fullWidth label="Email Address" name="email" type="email"
+                            id="signup-email"
+                            value={formData.email} onChange={handleChange} margin="dense" required
+                            autoComplete="email"
+                            InputProps={{ startAdornment: <InputAdornment position="start"><EmailIcon color="action" /></InputAdornment> }}
+                        />
+                        <TextField
+                            fullWidth label="Password" name="password" type={showPassword ? "text" : "password"}
+                            id="signup-password"
+                            value={formData.password} onChange={handleChange} margin="dense" required
+                            autoComplete="new-password"
+                            InputProps={{
+                                startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment>,
+                                endAdornment: <InputAdornment position="end"><IconButton aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <VisibilityOff /> : <Visibility />}</IconButton></InputAdornment>
+                            }}
+                        />
+                        <TextField
+                            fullWidth label="Confirm Password" name="confirmPassword" type={showPassword ? "text" : "password"}
+                            id="signup-confirm-password"
+                            value={formData.confirmPassword} onChange={handleChange} margin="dense" required
+                            autoComplete="new-password"
+                            InputProps={{ startAdornment: <InputAdornment position="start"><LockIcon color="action" /></InputAdornment> }}
+                        />
+
+                        <Button type="submit" fullWidth variant="contained" color="secondary" size="large" sx={{ mt: 3, mb: 2 }} disabled={loading}>
+                            {loading ? 'Creating Account...' : 'Sign Up'}
+                        </Button>
+
+                        <Box textAlign="center">
+                            <Typography variant="body2" color="text.secondary">
+                                Already have an account? {' '}
+                                <Link component="button" type="button" variant="body2" fontWeight="600" onClick={() => handleToggleMode('login')} underline="hover">
+                                    Sign In
+                                </Link>
+                            </Typography>
+                        </Box>
+                    </>
+                )}
+            </Box>
         );
     };
 
     return (
-        <div className="login-container-root">
+        <main id="main-content" className="login-container-root">
+            <a href="#login-form" className="spend-skip-link">Skip to login form</a>
             <Fade in={true} timeout={800}>
-                <Paper elevation={4} sx={{ p: 4, width: '100%', maxWidth: 450, borderRadius: 4, zIndex: 1 }}>
+                <Paper className="auth-card" elevation={4} sx={{ p: 4, width: '100%', maxWidth: 450, borderRadius: 4, zIndex: 1 }}>
                     <div className="spend-auth-brand"><Brand /></div>
-                    <form onSubmit={handleSubmit}>
+                    <form id="login-form" onSubmit={handleSubmit}>
                         {renderForm()}
                     </form>
                 </Paper>
@@ -345,7 +368,7 @@ function Login_Register() {
                     {snackbar.message}
                 </Alert>
             </Snackbar>
-        </div>
+        </main>
     );
 }
 

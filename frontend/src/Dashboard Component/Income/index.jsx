@@ -7,6 +7,7 @@ import { apiService } from '../../services/api.js';
 import { formatMoney } from '../workspace/money';
 import TagInput from '../workspace/TagInput';
 import { useTaxonomy } from '../workspace/useTaxonomy';
+import CustomCategoryDialog from '../workspace/CustomCategoryDialog';
 import { createWithOfflineFallback, newIdempotencyKey } from '../../offlineQueue';
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
@@ -55,7 +56,8 @@ const IncomeForm = () => {
         setParams(next);
     };
 
-    const { topLevel, subcategoriesOf, tags: knownTags } = useTaxonomy('income');
+    const { topLevel, subcategoriesOf, tags: knownTags, reload: reloadTaxonomy } = useTaxonomy('income');
+    const [customCategoryOpen, setCustomCategoryOpen] = useState(false);
     const [income, setIncome] = useState({
         source: "",
         amount: "",
@@ -167,6 +169,12 @@ const IncomeForm = () => {
 
     return (
         <Box>
+            <CustomCategoryDialog kind="income" open={customCategoryOpen}
+                onClose={() => setCustomCategoryOpen(false)}
+                onCreated={source => {
+                    setIncome(prev => ({ ...prev, source, subcategoryId: '' }));
+                    reloadTaxonomy();
+                }} />
             <Grid container spacing={3}>
                 <Grid item xs={12} sm={6}>
                     <Card sx={{ bgcolor: 'success.main', color: 'success.contrastText' }}>
@@ -214,10 +222,13 @@ const IncomeForm = () => {
                                 <Box component="form" onSubmit={handleSubmit} sx={{ mb: 4, p: 2, bgcolor: 'background.default', borderRadius: 2 }}>
                                     <Grid container spacing={2}>
                                         <Grid item xs={12} md={6}>
-                                            <Autocomplete freeSolo options={[...new Set(['Salary', 'Freelance', 'Business', 'Rental income', 'Interest', 'Dividends', 'Pension', 'Bonus', 'Gift', 'Refund', 'From Person', ...recentIncome.map(item => item.source)])]}
+                                            <Autocomplete freeSolo options={[...new Set(['Salary', 'Freelance', 'Business', 'Rental income', 'Interest', 'Dividends', 'Pension', 'Bonus', 'Gift', 'Refund', 'From Person', ...topLevel.map(item => item.name), ...recentIncome.map(item => item.source)])]}
                                                 inputValue={income.source}
                                                 onInputChange={(_event, source) => setIncome(old => ({ ...old, source }))}
                                                 renderInput={props => <TextField {...props} required label="Income source" helperText="Choose a source or type your own, such as Salary — Company A." />} />
+                                            <Button size="small" sx={{ mt: 0.5 }} onClick={() => setCustomCategoryOpen(true)}>
+                                                + Add custom income source
+                                            </Button>
                                         </Grid>
                                         <Grid item xs={12} md={6}>
                                             <TextField fullWidth label="Amount" name="amount" type="number" inputProps={{ min: '0.01', step: '0.01' }} value={income.amount} onChange={handleChange} required InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }} />

@@ -1,3 +1,242 @@
-.login-container-root { min-height: 100dvh; padding: 28px 18px; display: grid; place-items: center; background: linear-gradient(125deg, #FFF4CC, #E8DFF7 55%, #CDE8F7); }
-.spend-auth-brand { display: flex; justify-content: center; margin-bottom: 24px; }
-.login-container-root .MuiPaper-root { border: 1px solid #DED7E5; box-shadow: 0 24px 70px -43px #69508C55; }
+.login-container-root {
+  min-height: 100dvh;
+  padding: 28px 18px;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  background: linear-gradient(125deg, #FFF4CC, #E8DFF7 55%, #CDE8F7);
+  position: relative;
+  overflow: hidden;
+}
+
+/* Floating orbs for background animation */
+.login-container-root::before,
+.login-container-root::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(40px);
+  animation: floating-orb 20s ease-in-out infinite;
+  opacity: 0.3;
+}
+
+.login-container-root::before {
+  width: 300px;
+  height: 300px;
+  background: linear-gradient(135deg, #69508C, #564274);
+  top: 10%;
+  left: 5%;
+  animation-delay: -5s;
+}
+
+.login-container-root::after {
+  width: 250px;
+  height: 250px;
+  background: linear-gradient(135deg, #F7E3A9, #E8DFF7);
+  bottom: 15%;
+  right: 8%;
+  animation-delay: -8s;
+}
+
+.spend-auth-brand {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 24px;
+}
+
+.spend-auth-brand .spend-brand-icon {
+  width: 48px;
+  height: 48px;
+  margin-right: 10px;
+  filter: drop-shadow(0 2px 4px rgba(0,0,0,0.1));
+}
+
+.login-container-root .spend-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: var(--pin-ink, #30283d);
+  text-decoration: none;
+  transition: transform 0.3s ease;
+}
+
+.login-container-root .spend-brand:hover {
+  transform: translateY(-2px);
+}
+
+.login-container-root .auth-card {
+  border: 1px solid #DED7E5;
+  box-shadow: 0 24px 70px -43px #69508C55;
+  backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 20px;
+  animation: card-enter 0.6s cubic-bezier(.2,.75,.25,1) both;
+}
+
+/* Animation keyframes */
+@keyframes floating-orb {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  25% { transform: translate(15px, -20px) scale(1.05); }
+  50% { transform: translate(-10px, 10px) scale(0.95); }
+  75% { transform: translate(-15px, -10px) scale(1.02); }
+}
+
+@keyframes card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(30px) scale(.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Form element enhancements */
+.login-container-root .MuiTextField-root {
+  margin-bottom: 16px;
+}
+
+/* MUI positions the floating label in the outline when a start icon is present. */
+.login-container-root .MuiInputLabel-root {
+  font-weight: 600;
+}
+
+.login-container-root .MuiOutlinedInput-root {
+  border-radius: 14px !important;
+  font-size: 1rem;
+  background: #fff;
+  transition: box-shadow 0.2s ease;
+}
+
+.login-container-root .MuiOutlinedInput-root:hover {
+  box-shadow: 0 6px 16px rgba(0,0,0,0.08);
+}
+
+.login-container-root .MuiOutlinedInput-root.Mui-focused {
+  box-shadow: 0 0 0 3px rgba(105, 80, 140, 0.3);
+}
+
+.login-container-root .MuiInputAdornment-root {
+  flex-shrink: 0;
+}
+
+.login-container-root .MuiInputAdornment-positionEnd .MuiIconButton-root {
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
+}
+
+.login-container-root .MuiOutlinedInput-input {
+  min-width: 0;
+  font-size: 1rem;
+}
+
+.login-container-root .MuiButton-root {
+  transition: all 0.2s ease;
+  text-transform: none;
+  font-weight: 600;
+}
+
+.login-container-root .MuiButton-root:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 14px rgba(0,0,0,0.15);
+}
+
+.login-container-root .MuiButton-root:active {
+  transform: translateY(1px);
+}
+
+.login-container-root .MuiTypography-h4 {
+  font-weight: 700;
+  margin-bottom: 8px;
+  text-align: center;
+}
+
+.login-container-root .MuiTypography-body2 {
+  text-align: center;
+  color: #666;
+}
+
+/* Responsive adjustments for mobile */
+@media (max-width: 480px) {
+  .login-container-root {
+    padding: 16px 12px;
+  }
+
+  .login-container-root .auth-card {
+    padding: 24px 16px;
+    border-radius: 16px;
+  }
+
+  .login-container-root .MuiButton-root {
+    padding: 12px;
+    font-size: 0.95rem;
+  }
+
+  .login-container-root .MuiTypography-h4 {
+    font-size: clamp(1.5rem, 7.5vw, 2rem);
+  }
+
+  .spend-auth-brand .spend-brand-icon {
+    width: 42px;
+    height: 42px;
+  }
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .login-container-root::before,
+  .login-container-root::after,
+  .login-container-root .auth-card,
+  .login-container-root .MuiOutlinedInput-root,
+  .login-container-root .MuiButton-root,
+  .login-container-root .spend-brand {
+    animation: none;
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
+/* Form element enhanced animations */
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes formFieldSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Skip link for accessibility */
+.spend-skip-link {
+  position: absolute;
+  top: -40px;
+  left: 6px;
+  background: #69508C;
+  color: white;
+  padding: 8px 12px;
+  border-radius: 6px;
+  text-decoration: none;
+  z-index: 100;
+  transition: top 0.3s ease;
+}
+
+.spend-skip-link:focus {
+  top: 6px;
+}

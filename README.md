@@ -1,203 +1,218 @@
-> Current audit (2026-12-12): [development handover](docs/DEVELOPMENT_HANDOVER.md), [verified progress](docs/PROGRESS.md), [test evidence](docs/TEST_REPORT.md). Older status statements below are historical and do not certify current completion.
+# SpendSmart — Personal Finance, Budgeting and Savings
+
+> **Your finances, intelligently organized.** SpendSmart is a privacy-first personal finance manager that helps you understand, track, and improve your financial health through data-driven insights.
 
 ---
 
-# SpendSmart
+## ✨ Key Features
 
-SpendSmart is a simple yet effective expense tracker application designed to help users manage their income and expenses efficiently. This project is developed as a mini-project for a college internship review, with plans for future enhancements and deployment.
-
----
-
-## Features
-
-- **User Profile**: Displays user details, including name, profile picture, email, and account balance.
-- **Income and Expense Tracking**: Add, filter, and view recent income and expense transactions.
-- **Dashboard**: Provides an overview of income and expenses in a full-page format.
-- **Sidebar Navigation**: Easy access to sections like Profile, Dashboard, Income, Expenses, Logout, and Categories.
-- **Workspace settings**: Hide or restore optional modules without deleting data.
-- **Recurring entries**: Weekly, monthly and yearly income or expenses, with manual record/skip approval and pause/resume.
+- **Complete Financial Tracking** — Record income, expenses, budgets, and savings goals in one unified platform
+- **Intelligent Insights** — AI-powered financial health scores, spending patterns, and recommendations
+- **Robust Budgeting** — Create monthly budgets with rollover capability and custom scheduling
+- **Savings Goals** — Set and track progress toward specific financial targets
+- **Advanced Categories** — Built-in taxonomy with custom subcategories and tags
+- **Secure PIN Protection** — Optional server-verified PIN for sensitive financial data
+- **Offline-First PWA** — Works offline with automatic sync when reconnected
+- **Privacy Focused** — Your financial data stays private and local
 
 ---
 
-## Project Structure
+## 🏗️ Architecture
 
-The repository is divided into the following sections:
-
-- **Frontend**: Developed using React.js for a dynamic and user-friendly interface.
-- **Backend**: Powered by Flask-SQLAlchemy with MySQL for database integration.
-- **Virtual Environment**: Created in `backend/.venv`.
-
-## Local setup
-
-Install Python 3.12 and Node.js. From the project root, run:
-
-```bash
-./setup.sh
+```
+┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
+│   React Frontend │────▶│  Flask Backend  │────▶│ MySQL Database  │
+│  (Material UI)   │     │   (SQLAlchemy)  │     │   (Exact $)    │
+└─────────────────┘     └─────────────────┘     └─────────────────┘
+       │                        │                        │
+       ▼                        ▼                        ▼
+   Service Worker          JWT Authentication      Precision DECIMAL
+   (Offline/Online)        CSRF Protection         Financial Records
 ```
 
-Create configuration files from the examples. Keep any existing local configuration
-and use a separate database for testing.
+### Technology Stack
+
+| Layer | Technology |
+|-------|------------|
+| **Frontend** | React 18, Vite, Material UI, Chart.js, Workbox |
+| **Backend** | Flask, SQLAlchemy, Flask-JWT-Extended, Flask-Bcrypt |
+| **Database** | MySQL (production), SQLite (local) |
+| **Money** | Python Decimal for exact precision |
+
+---
+
+## 🚀 Quick Start
+
+### Prerequisites
+- Python 3.12+
+- Node.js 18+
+- MySQL 8.0+ (or SQLite for local development)
+
+### Setup
 
 ```bash
+# Clone and enter
+cd SpendSmart
+
+# Run the setup script (installs dependencies)
+./setup.sh
+
+# Configure environment
 cp -n backend/.env.example backend/.env
 cp -n frontend/.env.example frontend/.env
+
+# Generate a secure JWT secret
 python3 -c "import secrets; print(secrets.token_hex(32))"
-```
+# Add the output to backend/.env as JWT_SECRET_KEY
 
-Set `SQLALCHEMY_DATABASE_URI` to a MySQL URL using a dedicated account.
-URL-encode special characters in credentials. Put the generated secret in
-`JWT_SECRET_KEY`. Keep local credentials out of source control.
-For local testing without MySQL, set
-`SQLALCHEMY_DATABASE_URI=sqlite:///spendsmart-local.sqlite3`.
+# Use SQLite for local testing (add to backend/.env):
+# SQLALCHEMY_DATABASE_URI=sqlite:///spendsmart-local.sqlite3
 
-Use `CORS_ORIGINS` for a comma-separated list of trusted browser origins.
-Optional email recovery requires a STARTTLS SMTP relay configured through
-`SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, and, when required by the relay,
-`SMTP_USERNAME` and `SMTP_PASSWORD`.
-
-Apply migrations and start the app:
-
-```bash
+# Apply database migrations
 (cd backend && .venv/bin/python -m flask --app app db upgrade)
+
+# Start development servers
 ./start.sh
 ```
 
-Open [http://localhost:5173](http://localhost:5173). For a frontend that
-connects to a different API, set `VITE_API_URL` to the API base URL,
-including its `/api` path.
+### Card payments and upgrades
 
-## Checks
+The Accounts update requires migration `l9a0b1c2d3e4`. Use the database upgrade command above after verifying the target database and backup. This adds nullable links to the card, statement date and payment. Existing records are preserved. Downgrade stops if it would discard payment links.
+
+Use **Accounts → Cards & Pay Later → Plan bill** for one active reminder per card. After paying the lender, use **Planned expenses → Record payment** once. This records the settlement in SpendSmart. It does not send a payment to a bank. A partial payment leaves the unpaid statement balance on the calendar. Use **Edit** to link an older Accounts reminder or review a changed bill before recording it. Previously confirmed purchases are unchanged.
+
+### Access
+
+Open your browser and navigate to **[http://localhost:5173](http://localhost:5173)**
+
+---
+
+## 📖 Documentation
+
+Comprehensive documentation available in the repository:
+
+- **[DOCS.md](DOCS.md)** — Complete technical documentation with API reference, architecture, and deployment guide
+- **[README.md](README.md)** — This file (project overview and quick start)
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** — System architecture decisions and data flow
+- **[docs/DEVELOPMENT_HANDOVER.md](docs/DEVELOPMENT_HANDOVER.md)** — Development handover notes
+- **docs/spendsmart-v2/modules/** — Module requirements (M1-M8, P1-P9, A1-A7, I1-I8, E1-E8)
+- **[docs/spendsmart-v2/CURRENT_CHECKPOINT.md](docs/spendsmart-v2/CURRENT_CHECKPOINT.md)** — Current implementation status
+- **[docs/spendsmart-v2/OPEN_DECISIONS.md](docs/spendsmart-v2/OPEN_DECISIONS.md)** — Open product decisions
+- **[docs/spendsmart-v2/DEVELOPMENT_PLAN.md](docs/spendsmart-v2/DEVELOPMENT_PLAN.md)** — Execution roadmap
+
+---
+
+## 💻 Development Guide
+
+### Project Structure
+
+```
+SpendSmart/
+├── backend/                 # Python/Flask backend
+│   ├── app.py              # Application factory
+│   ├── routes.py           # API endpoints
+│   ├── models.py           # Database models
+│   ├── config.py           # Configuration
+│   └── tests/              # Backend tests
+├── frontend/                # React frontend
+│   ├── src/
+│   │   ├── App.jsx         # Main entry
+│   │   ├── services/api.js # API client
+│   │   └── Dashboard Component/  # UI components
+│   └── public/             # Static assets
+├── docs/                    # Documentation
+└── images/                  # Screenshots, logos
+```
+
+### Running Tests
 
 ```bash
+# Backend tests
 (cd backend && .venv/bin/python -m unittest discover -s tests -v)
+
+# Frontend lint and build
 (cd frontend && npm run lint && npm run build)
 ```
 
-Use the [architecture notes](ARCHITECTURE.md) before applying the decimal migration to an
-existing MySQL database. See the [audit report](CODEBASE_AUDIT.md) for open release checks.
+---
 
-## Project Screenshots
+## 🔒 Security Features
 
-- Signup Screen
-![Signup Screen](images/image.png)
-- Dashboard View
-![Dashboard](images/dashboard.png)
+- **PIN Protection** — Optional 6–12 digit PIN with server verification and a five-minute idle lock
+- **JWT Authentication** — Secure session management with HttpOnly cookies
+- **Password Security** — Bcrypt hashing with bcrypt rounds
+- **Session Revocation** — Immediate invalidation on password change
+- **CSRF Protection** — Token-based protection for state-changing requests
+- **Rate Limiting** — Throttled authentication attempts
 
 ---
 
-## Future Enhancements
+## ☁️ Production Deployment
 
-- Deployment on a cloud platform.
-- Advanced analytics and reporting tools.
-- Enhanced security features.
-
----
-
-## Technologies Used
-
-### Frontend:
-
-- React.js
-- Material UI
-- CSS
-
-### Backend:
-
-- Flask
-- Flask-SQLAlchemy
-- MySQL
-
----
-
-## Contribution Guidelines
-
-Contributions are welcome! Follow these steps to contribute:
-
-1. Fork the repository.
-2. Create a new branch:
-  ```bash
-  git checkout -b feature-name
-  ```
-3. Commit your changes:
-  ```bash
-  git commit -m "Add feature"
-  ```
-4. Push to the branch:
-  ```bash
-  git push origin feature-name
-  ```
-5. Open a pull request.
-
----
-
-## Contact
-
-Developed by Chandragari Sivakumar.  
-Feel free to reach out at chandragarisivakumar@gmail.com for queries or feedback.
-
-
-## Workspace features
-
-The overview and reports accept a month and year. Total income includes the
-net activity before the selected month plus income received during the month.
-Expenses for the selected month are deducted to calculate its net balance.
-Monthly CSV exports contain summary totals and spending breakdowns.
-
-Accounts track cash, bank balances, wallets and savings. Link existing entries
-from their transaction details to include them in an account balance.
-Unassigned entries still count in monthly totals. Account transfers affect
-both accounts without creating income or expense. Available balance excludes
-savings accounts, and full balance includes them. Account opening balances
-and transaction history are separate inputs, so enter opening balances that
-do not already include transactions you plan to assign.
-
-After updating, run `.venv/bin/python -m flask --app app db upgrade` from
-`backend` before starting the app. Revision `b2108c477d12` adds account tables
-and optional account links. Existing income and expenses start unassigned.
-
-## Recurring entries
-
-Open **Planning → Recurring entries** to add a schedule. Recording a due occurrence
-creates one normal income or expense on its due date; skipping advances the schedule
-without changing balances. Repeated requests do not create duplicate transactions.
-Month-end schedules preserve the original day where possible (January 31 → February
-28/29 → March 31). Due status uses the backend server date. Paused schedules retain
-their next unprocessed occurrence. Past occurrences are processed individually.
-
-Hide this optional page in Workspace settings. This preserves schedules and history.
-Entries require manual approval; there is no background scheduler or payment processing.
-Apply migration `c3201d98a412` before using the page. Downgrading this migration drops
-schedule definitions and occurrence history, so back up before a downgrade.
-
-## Post-audit verification — 2026-12-11
-
-See [FEATURE_VERIFICATION.md](FEATURE_VERIFICATION.md) for the current feature-by-feature
-status, repairs and unresolved risks. Earlier completion statements do not supersede
-this matrix. See [SPENDSMART_V2_ROADMAP.md](SPENDSMART_V2_ROADMAP.md) for future modules.
-
-This pass added shared financial text/date validation, decoded and re-encoded profile
-uploads through Pillow, preserved amount strings on edit, refreshed budget/goal lists
-and surfaced notification-read failures. Backend: 22 tests passed, 0 failed; frontend
-lint/build passed; dependency compatibility passed. MySQL/live SMTP and authenticated
-browser/mobile workflows remain unverified. Production readiness is not claimed.
-
-### Session follow-up
-
-Logout now calls `/api/logout` before clearing the browser token. Revoked JWT IDs
-are persisted in `revoked_sessions`; the JWT blocklist check rejects reuse while
-other sessions remain valid. Migration head: `d4302e19b523`. The local SQLite DB
-was backed up before upgrade. Add an operational cleanup job for expired revocation
-rows; never remove unexpired rows. Browser-readable token storage remains unresolved.
-Final suite: 22 passed, 0 failed. Final frontend lint/build passed. Flask and Vite
-startup smoke returned API 401 (unauthenticated) and frontend 200. MySQL socket
-creation failed; offline migration SQL is not live MySQL validation.
-
-After pulling these changes, update the isolated backend environment and schema:
+### Build the Frontend
 
 ```bash
-cd backend
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m flask --app app db upgrade
-cd ..
-./start.sh
+cd frontend
+VITE_API_URL=/api npm run build
 ```
+
+### Environment Variables
+
+```bash
+# Required in production
+SQLALCHEMY_DATABASE_URI=<mysql-connection-string>
+JWT_SECRET_KEY=<strong-random-key>
+SPENDSMART_ENV=production
+JWT_COOKIE_SECURE=true
+SERVE_SPA=true
+CORS_ORIGINS=https://yourdomain.com
+```
+
+### Deployment
+
+```bash
+# Install dependencies
+cd backend
+.venv/bin/pip install -r requirements.txt
+
+# Start Gunicorn (behind nginx reverse proxy)
+.venv/bin/gunicorn -c gunicorn.conf.py wsgi:app
+
+# Health check
+curl -f http://localhost:8000/health
+```
+
+---
+
+## 🤝 Contributing
+
+We welcome contributions! Please follow these steps:
+
+1. Fork the repository
+2. Create a feature branch: `git checkout -b feature-name`
+3. Make your changes
+4. Run tests to ensure everything works
+5. Commit your changes: `git commit -m "Add feature"`
+6. Push to the branch: `git push origin feature-name`
+7. Open a Pull Request
+
+---
+
+## 📄 License
+
+This project is developed as an educational portfolio project. All rights reserved.
+
+---
+
+## 📞 Contact
+
+Developed by **Chandragari Sivakumar**<br>
+Email: chandragarisivakumar@gmail.com
+
+For bugs, feature requests, or contributions, please open an issue or pull request.
+
+---
+
+## 🙏 Acknowledgments
+
+SpendSmart is a comprehensive personal finance solution built with modern web technologies, designed to help users take control of their financial lives with confidence and clarity.

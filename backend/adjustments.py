@@ -42,6 +42,7 @@ def save_adjustment(adjustment_id):
     data = request.get_json()
     if not isinstance(data, dict):
         return jsonify(error='Expected an adjustment object'), 400
+    User.query.filter_by(id=user_id).with_for_update().first()
     item = None
     if adjustment_id is not None:
         item = Adjustment.query.filter_by(id=adjustment_id, user_id=user_id).first_or_404()
@@ -59,7 +60,6 @@ def save_adjustment(adjustment_id):
         return jsonify(error=str(error)), 400
 
     try:
-        User.query.filter_by(id=user_id).with_for_update().first()
         if item is not None:
             item = Adjustment.query.filter_by(id=adjustment_id, user_id=user_id).with_for_update().first_or_404()
             before_snap = snapshot(item, 'adjustment')

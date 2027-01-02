@@ -105,7 +105,7 @@ export async function syncQueued(post) {
         await removeQueued(item.key);
         results.push({ key: item.key, status: 'synced' });
       } catch (error) {
-        const transient = !error.status || error.status >= 500 || [401, 429].includes(error.status);
+        const transient = !error.status || error.status >= 500 || [401, 423, 429].includes(error.status);
         await updateQueued(item.key, { state: transient ? 'pending' : 'failed', error: String(error?.message || error) });
         results.push({ key: item.key, status: 'failed', error: String(error?.message || error) });
         if (transient) break;

@@ -1,5 +1,5 @@
 import PropTypes from 'prop-types';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Badge, BottomNavigation, BottomNavigationAction, Button, Drawer, IconButton, Menu, MenuItem } from '@mui/material';
 import {
@@ -74,6 +74,14 @@ function DashboardContent({ features, setFeatures }) {
   const overview = pathname.replace(/\/$/, '') === '/dashboard';
   const mobileSection = mobileShortcuts.findIndex(([path]) =>
     path === '' ? overview : pathname.startsWith(`/dashboard/${path}`));
+  useEffect(() => {
+    const main = document.getElementById('main-content');
+    if (main) {
+      main.setAttribute('tabindex', '-1');
+      main.focus({ preventScroll: true });
+    }
+  }, [pathname]);
+
   const nav = <nav aria-label="SpendSmart workspace" className="ledger-navigation">
     <Brand to="/dashboard" onClick={() => setMobileOpen(false)} />
     {groups.map(group => <div key={group.label} className="ledger-nav-group">
@@ -87,6 +95,9 @@ function DashboardContent({ features, setFeatures }) {
   </nav>;
 
   return <div className="ledger-shell">
+    <span className="sr-only" role="status" aria-live="polite">{pathname === '/dashboard' ? 'Overview page' : `${pathname.split('/').filter(Boolean).pop()?.replace(/-/g, ' ') || 'Dashboard'} page`}</span>
+    {/* SEO/A11y: skip-to-content link for keyboard users */}
+    <a href="#main-content" className="spend-skip-link">Skip to main content</a>
     <aside className="ledger-sidebar">{nav}</aside>
     <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} PaperProps={{ className: 'ledger-mobile-nav' }}>{nav}</Drawer>
     <div className="ledger-main">
@@ -101,14 +112,14 @@ function DashboardContent({ features, setFeatures }) {
           <IconButton component={NavLink} to="/dashboard/notifications" aria-label="Notifications">
             <Badge color="error" badgeContent={unreadNotifications}><NotificationsOutlined /></Badge>
           </IconButton>
-          {overview && <Button variant="contained" startIcon={<Add />} onClick={event => { setEntryMenu(event.currentTarget); setMenuPath(pathname); }}>New transaction</Button>}
+          {overview && <Button variant="contained" startIcon={<Add />} aria-label="New transaction menu" onClick={event => { setEntryMenu(event.currentTarget); setMenuPath(pathname); }}>New transaction</Button>}
           <Menu anchorEl={entryMenu} open={Boolean(entryMenu) && menuPath === pathname} onClose={() => setEntryMenu(null)}>
             <MenuItem component={NavLink} to="/dashboard/income?new=1" onClick={() => setEntryMenu(null)}>Add income</MenuItem>
             <MenuItem component={NavLink} to="/dashboard/expenses?new=1" onClick={() => setEntryMenu(null)}>Add expense</MenuItem>
           </Menu>
         </div>
       </header>
-      <main className="ledger-content">
+      <main id="main-content" className="ledger-content">
         <SyncStatus />
         {/* AUDIT-R3 soft gate: prompt also surfaces on entry pages
             while the user has no account (dismissible, never blocking). */}

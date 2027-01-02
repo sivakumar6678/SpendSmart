@@ -230,7 +230,7 @@ export default function IncomeAllocation() {
       <section className="ledger-panel">
         <h2>Allocation plans</h2>
         {!allocations.length && <EmptyState message="No allocations yet. Allocate an income above to create a draft plan." />}
-        <RecordList rows={allocations} label='plans' text={a => [incomes.find(i => i.id === a.incomeId)?.source, a.templateName, a.status]} group={a => a.status} amount={a => a.totalAmount}>{page => page.map(allocation => <div className="ledger-row" key={allocation.id}>
+        <RecordList rows={allocations} label='plans' text={a => [incomes.find(i => i.id === a.incomeId)?.source, a.templateName, a.status]} group={a => a.status} filterLabel="Plan status" amount={a => a.totalAmount}>{page => page.map(allocation => <div className="ledger-row" key={allocation.id}>
           <span><strong>{incomes.find(i => i.id === allocation.incomeId)?.source || `Income #${allocation.incomeId}`}{allocation.templateName ? ` · ${allocation.templateName}` : ''}</strong>
             <small>{allocation.status} · Total {money.format(allocation.totalAmount)} · Allocated {money.format(allocation.allocatedAmount)} · Remaining {money.format(allocation.unallocatedAmount)}</small></span>
           {allocation.status === 'draft' && <>

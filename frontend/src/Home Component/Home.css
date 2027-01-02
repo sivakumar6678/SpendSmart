@@ -1,4 +1,28 @@
 .spend-home { padding: 0 max(22px, calc((100vw - 1200px) / 2)); min-height: 100dvh; background: #FAF8F2; color: #30283D; }
+
+/* SEO/A11y: skip-to-content link — off-screen until keyboard focus */
+.spend-skip-link {
+  position: absolute;
+  left: -999px;
+  top: 20px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  z-index: 1000;
+}
+.spend-skip-link:focus {
+  position: fixed;
+  left: 20px;
+  top: 20px;
+  width: auto;
+  height: auto;
+  padding: 8px 16px;
+  background: #69508C;
+  color: #fff;
+  font-weight: 700;
+  border-radius: 4px;
+  z-index: 1000;
+}
 .spend-home-nav { display: flex; justify-content: space-between; gap: 18px; align-items: center; min-height: 90px; border-bottom: 1px solid #30283D; }
 .spend-home-nav-caption, .spend-home-eyebrow, .spend-preview-label, .spend-home-section-title > span:last-child { font-family: monospace; font-size: .72rem; letter-spacing: .12em; }
 .spend-home-nav-caption { color: #665D6E; }

@@ -334,6 +334,14 @@ def _validate_backup(payload, user_id):
         keys = set()
         ids[name] = set()
         for row in tables[name]:
+            if isinstance(row, dict):
+                if name == 'planned_expenses':
+                    for column in ('card_id', 'card_payment_id', 'bill_date'):
+                        row.setdefault(column, None)
+                elif name == 'transactions':
+                    row.setdefault('loan_fee_id', None)
+                elif name == 'credit_cards':
+                    row.setdefault('pay_later', False)
             if not isinstance(row, dict) or set(row) != set(table.columns.keys()):
                 return [f'Invalid or incomplete row in {name}']
             if 'user_id' in row and str(row['user_id']) != str(user_id):
@@ -360,6 +368,27 @@ def _validate_backup(payload, user_id):
                 reference = row[fk.parent.name]
                 if reference is not None and reference not in ids[target]:
                     return [f'Missing reference for {name}.{fk.parent.name}']
+    payments = {p['id']: p for p in tables['credit_card_payments']}
+    linked = set()
+    pending_cards = set()
+    for plan in tables['planned_expenses']:
+        payment_id = plan['card_payment_id']
+        if plan['card_id'] is not None:
+            if plan['account_id'] is None or plan['status'] not in ('planned', 'confirmed', 'cancelled'):
+                return ['Invalid card plan']
+            if plan['status'] == 'planned':
+                if plan['card_id'] in pending_cards:
+                    return ['Duplicate active card payment plan']
+                pending_cards.add(plan['card_id'])
+            if plan['transaction_id'] is not None or (plan['status'] == 'confirmed') != (payment_id is not None):
+                return ['Invalid card plan status or purchase link']
+        elif plan['bill_date'] is not None or payment_id is not None:
+            return ['Card plan is missing its card']
+        if payment_id is not None:
+            payment = payments[payment_id]
+            if payment_id in linked or payment['date'] != plan['planned_date'] or any(payment[key] != plan[key] for key in ('card_id', 'account_id', 'amount')):
+                return ['Inconsistent card settlement']
+            linked.add(payment_id)
     return []
 
 

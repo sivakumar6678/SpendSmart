@@ -4,7 +4,7 @@ import { changesLedger, publishChange } from './ledgerEvents';
  * All API calls go through this service for consistency
  */
 
-export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || (import.meta.env.PROD ? '/api' : 'http://localhost:5000/api')).replace(/\/+$/, '');
 
 export const profileImageUrl = (path) => path
   ? new URL(path, new URL(API_BASE_URL, window.location.origin).origin).href
@@ -21,7 +21,7 @@ class ApiService {
   }
 
   getHeaders(includeContentType = true, method = 'GET') {
-    const headers = {};
+    const headers = this.balanceGrant ? { 'X-Balance-Grant': this.balanceGrant } : {};
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) {
       const csrf = this.getCsrfToken();
       if (csrf) headers['X-CSRF-TOKEN'] = csrf;
@@ -50,11 +50,24 @@ class ApiService {
   // Generic request methods
   async request(endpoint, options = {}) {
     const method = options.method || 'GET';
-    const response = await fetch(`${this.baseURL}${endpoint}`, {
-      ...options,
-      credentials: 'include',
-      headers: { ...this.getHeaders(!(options.body instanceof FormData), method), ...options.headers },
-    });
+    const grant = this.balanceGrant;
+    let response;
+    try {
+      response = await fetch(`${this.baseURL}${endpoint}`, {
+        ...options,
+        credentials: 'include',
+        headers: { ...this.getHeaders(!(options.body instanceof FormData), method), ...options.headers },
+      });
+    } catch (error) {
+      if (error instanceof TypeError) throw new TypeError(method === 'GET'
+        ? 'Connection unavailable. Reconnect and try again.'
+        : 'Connection lost. Check history before repeating this action.');
+      throw error;
+    }
+    if (response.status === 423 && this.balanceGrant === grant) {
+      this.balanceGrant = null;
+      window.dispatchEvent(new Event('spendsmart:locked'));
+    }
     if (response.ok && changesLedger(method, endpoint)) publishChange();
     return response;
   }
@@ -74,6 +87,17 @@ class ApiService {
       if (batch.length < limit || result.pagination?.hasMore === false) break;
     }
     return { ...first, [key]: rows };
+  }
+
+  async download(endpoint, filename) {
+    const response = await this.request(endpoint);
+    if (!response.ok) return this.handleResponse(response);
+    const file = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = file;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(file), 1000);
   }
 
   async get(endpoint) {

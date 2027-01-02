@@ -1,10 +1,26 @@
-import RecordList from './RecordList';
 import { useState } from 'react';
 import PropTypes from 'prop-types';
-import { Alert, Button, FormControlLabel, Switch } from '@mui/material';
+import { Alert, Button, Chip, FormControlLabel, Switch } from '@mui/material';
+import {
+  AnalyticsOutlined, CalendarMonthOutlined, CategoryOutlined, InsightsOutlined,
+  PieChartOutline, ReceiptLongOutlined, SavingsOutlined, TuneOutlined,
+} from '@mui/icons-material';
 
 import { optionalFeatures } from './featurePreferences';
 import EcosystemSettings from './EcosystemSettings';
+
+const featureIcons = {
+  schedules: ReceiptLongOutlined,
+  categories: CategoryOutlined,
+  budgets: PieChartOutline,
+  goals: SavingsOutlined,
+  reports: ReceiptLongOutlined,
+  insights: InsightsOutlined,
+  achievements: InsightsOutlined,
+  allocation: SavingsOutlined,
+  planned: CalendarMonthOutlined,
+  analytics: AnalyticsOutlined,
+};
 
 export default function Features({ features, onChange }) {
   const [error, setError] = useState('');
@@ -18,14 +34,57 @@ export default function Features({ features, onChange }) {
     }
   };
   const pages = Object.entries(optionalFeatures);
+  const enabledCount = pages.filter(([key]) => features[key] !== false).length;
   return <>
-    <header className="ledger-heading"><div><h1>Workspace settings</h1><p>Choose the optional pages you want in this browser. Your saved records stay available when you enable a page again.</p></div></header>
-    <section className="ledger-panel">
-      {error && <Alert severity="error">{error}</Alert>}
-      <RecordList rows={pages} label='optional pages' text={r => [r[1]]} group={r => features[r[0]] ? 'Enabled' : 'Disabled'}>{page => page.map(([key, label]) => <div key={key}>
-        <FormControlLabel label={label} control={<Switch checked={features[key]} onChange={event => save({ ...features, [key]: event.target.checked })} />} />
-      </div>)}</RecordList>
-      <Button onClick={() => save(Object.fromEntries(Object.keys(optionalFeatures).map(key => [key, true])))}>Enable all pages</Button>
+    <header className="settings-page-header">
+      <div>
+        <span className="settings-kicker">PERSONAL WORKSPACE</span>
+        <h1>Settings & security</h1>
+        <p>Manage your workspace, privacy, sessions and financial data.</p>
+      </div>
+      <Chip className="settings-header-chip" icon={<TuneOutlined />} label={`${enabledCount} of ${pages.length} pages enabled`} />
+    </header>
+    {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+    <section className="settings-section">
+      <div className="settings-section-heading">
+        <div>
+          <span className="settings-kicker">NAVIGATION</span>
+          <h2>Optional workspace pages</h2>
+          <p>Choose what appears in this browser. Your records remain stored when a page is disabled.</p>
+        </div>
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() => save(Object.fromEntries(Object.keys(optionalFeatures).map(key => [key, true])))}
+        >
+          Enable all
+        </Button>
+      </div>
+      <div className="settings-feature-grid">
+        {pages.map(([key, label]) => {
+          const Icon = featureIcons[key];
+          const enabled = features[key] !== false;
+          return (
+            <article className={`settings-feature-card${enabled ? ' enabled' : ''}`} key={key}>
+              <span className="settings-feature-icon"><Icon /></span>
+              <div className="settings-feature-copy">
+                <strong>{label}</strong>
+                <small>{enabled ? 'Visible in navigation' : 'Hidden in navigation'}</small>
+              </div>
+              <FormControlLabel
+                label={enabled ? 'On' : 'Off'}
+                labelPlacement="start"
+                control={<Switch
+                  checked={enabled}
+                  inputProps={{ 'aria-label': `${label} page` }}
+                  onChange={event => save({ ...features, [key]: event.target.checked })}
+                />}
+              />
+            </article>
+          );
+        })}
+      </div>
     </section>
     <EcosystemSettings />
   </>;

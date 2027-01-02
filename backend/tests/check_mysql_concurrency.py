@@ -81,7 +81,7 @@ assert sorted(codes) == [200, 409], codes
 pockets = cl[0].get('/api/savings-pockets').json['pockets']
 reserved_once = [p['reservedAmount'] for p in pockets if p['id'] == pocket['id']][0]
 print('AUDIT-R1 reserved after approve/reject race:', reserved_once)
-assert reserved_once in ('100.00', '0.00'), reserved_once  # applied at most once
+assert reserved_once == ('100.00' if codes[0] == 200 else '0.00'), codes
 
 codes = _race2(
     lambda: post(cl[0], f"planned-expenses/{plan['id']}/confirm", {}).status_code,
@@ -91,14 +91,15 @@ assert sorted(codes) == [200, 409], codes
 rows = cl[0].get('/api/transactions/filter').json['transactions']
 phone_rows = [r for r in rows if r['category'] == 'Shopping']
 print('AUDIT-R1 phone expenses after confirm/cancel race:', len(phone_rows))
-assert len(phone_rows) <= 1, phone_rows
+assert len(phone_rows) == int(codes[0] == 200), codes
 
 # Undo vs undo: create expense, edit it, race the undo of the edit.
 post(cl[0], 'add-expense', dict(category='Food', amount='10.00', date='2026-01-01',
                                 paymentMethod='Cash', accountId=acct))
 exp_id = [r for r in cl[0].get('/api/transactions/filter').json['transactions']
           if r['category'] == 'Food'][0]['id']
-post(cl[0], f'transactions/{exp_id}', dict(amount='20.00'))
+assert cl[0].put(f'/api/transactions/{exp_id}', json=dict(amount='20.00'),
+                 headers={'X-CSRF-TOKEN': cl[0].get_cookie('spendsmart_csrf').value}).status_code == 200
 hist = cl[0].get(f'/api/entries/expense/{exp_id}/changes').json['items']
 update_change = [h for h in hist if h['action'] == 'update'][0]
 codes = _race2(
@@ -107,3 +108,31 @@ codes = _race2(
 print('AUDIT-R1 undo-vs-undo statuses:', codes)
 assert sorted(codes) == [200, 409], codes
 print('PASS AUDIT-R1 mixed-operation concurrency races')
+
+
+# Retry the same payment while the original request is still in flight.
+card = post(cl[0], 'credit-cards', dict(name='Race card', creditLimit='500', statementDay=31, dueDay=5)).json
+path = f"credit-cards/{card['id']}"
+assert post(cl[0], path + '/charges', dict(category='Travel', date='2026-01-01', amount='100')).status_code == 201
+payment = dict(amount='25.12', accountId=acct, date='2026-01-02', idempotencyKey='settle-once')
+codes = _race2(lambda: post(cl[0], path + '/payments', payment).status_code,
+               lambda: post(cl[1], path + '/payments', payment).status_code)
+assert sorted(codes) == [200, 201], codes
+statement = cl[0].get('/api/' + path + '/statement?year=2026&month=1').json
+assert len(statement['paymentHistory']) == 1
+assert statement['closingOutstanding'] == '74.88'
+print('PASS concurrent card settlement replay', codes)
+
+# A partial payment leaves enough balance to pay twice if plan locking fails.
+from datetime import date
+plan = post(cl[0], 'planned-expenses', dict(
+    title='Planned settlement', category='Bills', amount='20.00',
+    accountId=acct, cardId=card['id'], plannedDate=date.today().isoformat()))
+assert plan.status_code == 201, plan.status_code
+confirm = f"planned-expenses/{plan.json['id']}/confirm"
+codes = _race2(lambda: post(cl[0], confirm, {}).status_code,
+               lambda: post(cl[1], confirm, {}).status_code)
+assert sorted(codes) == [200, 409], codes
+cards = cl[0].get('/api/credit-cards').json['cards']
+assert next(c['outstanding'] for c in cards if c['id'] == card['id']) == '54.88'
+print('PASS concurrent plan settlement', codes)

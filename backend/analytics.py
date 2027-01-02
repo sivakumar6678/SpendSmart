@@ -394,7 +394,7 @@ def get_analytics():
         outstanding = charges_eop - payments_eop
         total_outstanding += outstanding
         total_limit += card.credit_limit
-        charges_now, payments_now = _card_totals(user_id, card)
+        charges_now, payments_now = _card_totals(user_id, card, date.today())
         current_card_outstanding += charges_now - payments_now
         cards.append(dict(id=card.id, name=card.name, creditLimit=card.credit_limit,
                           outstanding=outstanding,
@@ -419,8 +419,8 @@ def get_analytics():
         if loan.direction == 'borrowed':
             debt_principal += outstanding_eop
         debt_interest_repaid += repaid_interest_eop
-        repaid_principal, repaid_interest = _loan_totals(user_id, loan)
-        outstanding_now = loan.principal_amount - repaid_principal
+        repaid_principal, repaid_interest = _loan_totals(user_id, loan, date.today())
+        outstanding_now = loan.principal_amount - repaid_principal if loan.start_date <= date.today() else ZERO_MONEY
         if loan.direction == 'borrowed':
             current_debt_principal += outstanding_now
         else:
@@ -489,7 +489,11 @@ def get_analytics():
                                           total_income, total_expenses, net,
                                           categories, income_sources)
 
+    from position import budget_performance, movements
+    cash_flow = movements(user_id, start, end, total_income, total_expenses)
     return jsonify(
+        cashFlow=cash_flow, openingDebt=total_outstanding + debt_principal - cash_flow['debtChange'],
+        budgets=budget_performance(user_id, start, end),
         preset=preset, start=start.isoformat(), endExclusive=end.isoformat(),
         salaryDay=meta.get('salaryDay') if preset == 'salary' else None,
         days=days, complete=complete,

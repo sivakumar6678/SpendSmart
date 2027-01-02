@@ -1,0 +1,218 @@
+/* Accounts uses the journal palette and type from the shared dashboard. */
+.accounts-page {
+  --account-border: #ded7e5;
+  --account-purple: #483360;
+  --account-ink: #30283d;
+  --account-muted: #665d6e;
+  --account-lilac: #ddd0ee;
+  --account-blue: #c5e9f3;
+  --account-peach: #ead6c9;
+  --account-yellow: #efedbd;
+  color: var(--account-ink);
+  container-type: inline-size;
+}
+.accounts-page .ledger-heading { align-items: center; border: 0; margin: 0; padding: 0 0 22px; }
+.accounts-kicker, .account-identity small {
+  display: block;
+  color: #69508c;
+  font: 700 .69rem/1.4 monospace;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.accounts-kicker { margin-bottom: 6px; }
+.accounts-page .MuiButton-root { text-transform: none; min-height: 38px; border-radius: 9px; }
+.accounts-buttons, .account-tile footer, .account-debt footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.accounts-buttons .MuiButton-contained { box-shadow: 0 3px 0 #ded7e5; }
+.account-summary { display: grid; grid-template-columns: 1.25fr repeat(3, 1fr); gap: 14px; }
+.account-summary article {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 10px;
+  padding: clamp(16px, 1.7cqw, 24px);
+  border: 1px solid #b6a9c5;
+  border-radius: 6px 6px 24px 6px;
+  background: var(--account-lilac);
+}
+.account-summary article:nth-child(2) { background: var(--account-blue); }
+.account-summary article:nth-child(3) { background: var(--account-peach); }
+.account-summary article:nth-child(4) { background: var(--account-yellow); }
+.account-summary h2 { display: flex; align-items: center; gap: 8px; font-size: .88rem; line-height: 1.3; color: var(--account-purple); margin: 0; }
+.account-summary h2 svg { box-sizing: content-box; flex-shrink: 0; padding: 7px; background: #ffffff80; border-radius: 10px; }
+.account-summary strong, .account-value strong {
+  font-size: clamp(1.35rem, 2.5cqw, 2.15rem);
+  line-height: 1.15;
+  letter-spacing: -.04em;
+  font-weight: 650;
+}
+.accounts-page strong, .accounts-page dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.account-summary small { margin-top: auto; line-height: 1.45; font-size: .78rem; color: #554b60; }
+.account-privacy { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin: 7px 0 15px; color: var(--account-muted); font-size: .81rem; }
+.account-privacy .MuiButton-root { flex-shrink: 0; }
+.accounts-nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.45fr .9fr 1fr 1.18fr;
+  gap: 4px;
+  background: #f0eaf7;
+  padding: 5px;
+  border: 1px solid var(--account-border);
+  border-radius: 15px;
+  margin-bottom: 20px;
+}
+.accounts-nav a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  text-align: center;
+  line-height: 1.2;
+  gap: 8px;
+  padding: 9px 4px;
+  min-height: 44px;
+  border-radius: 10px;
+  color: var(--account-purple);
+  font-size: .87rem;
+  font-weight: 600;
+}
+.accounts-nav a:hover { background: #fff9; }
+.accounts-nav a[aria-current] { background: #69508c; color: white; box-shadow: 0 2px 4px #30283d20; }
+.accounts-panel {
+  min-width: 0;
+  background: #fff;
+  border: 1px solid var(--account-border);
+  padding: clamp(14px, 2.2cqw, 28px);
+  border-radius: 6px 6px 24px 6px;
+}
+.accounts-panel-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.accounts-panel-heading h2 { margin: 0; font: 500 1.65rem/1.2 Georgia,serif; letter-spacing: -.035em; }
+.account-hint, .account-detail p { color: var(--account-muted); font-size: .86rem; margin: 0 0 15px; }
+.accounts-page .record-filter { background: transparent; border: 0; padding: 0; margin: 0 0 18px; }
+.accounts-page .record-tools { gap: 8px; }
+.accounts-page .record-tools > .MuiFormControl-root { max-width: 220px; flex: 1 1 148px; }
+.accounts-page .record-tools > .MuiFormControl-root:first-child { flex: 1 1 225px; max-width: 400px; }
+.accounts-page .record-tools .MuiButton-root { min-height: 40px; }
+.accounts-page .record-tools .MuiOutlinedInput-root { border-radius: 9px; }
+.accounts-page .record-pages { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid #eee8f3; }
+.account-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr)); gap: 15px; }
+.account-tile, .account-debt {
+  --tile-color: var(--account-lilac);
+  min-width: 0;
+  padding: 17px 18px 10px;
+  background: #fffdf9;
+  border: 1px solid var(--account-border);
+  border-radius: 6px 6px 18px 6px;
+  box-shadow: 0 3px 0 #f0eaf788;
+}
+.account-tile { display: flex; flex-direction: column; }
+.account-tile.cash { --tile-color: var(--account-yellow); }
+.account-tile.wallet, .account-debt { --tile-color: var(--account-peach); }
+.account-tile.savings, .account-debt.loan { --tile-color: var(--account-blue); }
+.account-identity { display: flex; align-items: center; gap: 12px; }
+.account-identity > div { flex: 1; min-width: 0; }
+.account-identity h3 { font-size: 1.06rem; margin: 2px 0 0; line-height: 1.35; overflow-wrap: anywhere; }
+.account-symbol {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--tile-color, var(--account-blue));
+  color: var(--account-purple);
+}
+.account-identity .MuiIconButton-root, .account-line .MuiIconButton-root { margin-right: -7px; color: var(--account-purple); }
+.account-value { margin: 22px 0; display: grid; gap: 5px; min-width: 0; }
+.account-value strong { font-size: 1.6rem; }
+.account-value small, .account-figures dt, .account-line small {
+  display: block;
+  font-size: .8rem;
+  color: var(--account-muted);
+  font-weight: 400;
+  line-height: 1.45;
+}
+.account-tile footer, .account-debt footer { margin-top: auto; border-top: 1px dashed #d4cbdc; padding-top: 8px; gap: 4px; }
+.account-tile footer { justify-content: space-between; }
+.account-tile footer .MuiButton-root { font-size: .81rem; padding-inline: 4px; min-width: auto; }
+.account-debt + .account-debt { margin-top: 18px; }
+.bill-status { border-radius: 20px; padding: 5px 10px; background: #e8dff7; color: var(--account-purple); font-size: .79rem; font-weight: 600; }
+.bill-status.overdue { color: #963b24; background: #f7ebe3; }
+.accounts-page .credit-card-figures {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr);
+  gap: 22px;
+  margin: 19px 0;
+}
+.accounts-page .credit-card-figures > .account-value { padding: 18px; margin: 0; align-content: center; background: #f0eaf7; border-radius: 12px; }
+.account-value progress { width: 100%; height: 7px; accent-color: #69508c; margin: 8px 0 4px; }
+.account-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-content: center; margin: 22px 0; }
+.credit-card-figures .account-figures { margin: 0; }
+.accounts-page .account-figures dd { color: var(--account-ink); margin: 4px 0 0; font-weight: 650; }
+.account-debt footer .MuiButton-root:last-child:not(:first-child) { margin-left: auto; }
+.account-detail { padding: 14px 0; margin-top: 8px; border-top: 1px dashed #d4cbdc; }
+.account-detail summary { cursor: pointer; color: var(--account-purple); font-weight: 600; font-size: .88rem; }
+.account-detail[open] summary { margin-bottom: 18px; }
+.account-detail h4 { color: var(--account-purple); margin: 20px 0 12px; }
+.account-detail h4:first-child { margin-top: 0; }
+.account-line { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 15px 0; border-top: 1px dashed var(--account-border); font-size: .94rem; }
+.account-line > span:not(.account-symbol) { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.account-line small { margin-top: 4px; }
+.account-line > strong { max-width: 100%; }
+.account-dialog .MuiDialog-paper { background: #fffdf9; border-radius: 8px 8px 24px 8px; }
+.account-dialog .MuiDialogTitle-root { color: #483360; background: #f0eaf7; }
+.account-dialog form { display: flex; flex-direction: column; min-height: 0; }
+.account-dialog .MuiDialogContent-root { padding-top: 16px !important; }
+.account-dialog .MuiDialogActions-root { border-top: 1px dashed #ded7e5; padding: 12px 22px; }
+@container (max-width: 880px) {
+  .account-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .accounts-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .accounts-page .credit-card-figures { grid-template-columns: minmax(0, 1fr); }
+  .account-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 620px) {
+  .account-grid { grid-template-columns: minmax(0, 1fr); }
+  .accounts-page .ledger-heading { gap: 15px; padding-bottom: 16px; }
+  .accounts-page .ledger-heading .accounts-buttons { width: 100%; }
+  .accounts-page .ledger-heading .MuiButton-root { flex: 1; min-width: 0; padding-inline: 5px; }
+  .accounts-kicker { display: none; }
+  .account-summary { gap: 10px; }
+  .account-summary article { gap: 5px; padding: 11px; border-radius: 5px 5px 16px 5px; }
+  .account-summary h2 { gap: 5px; font-size: .78rem; }
+  .account-summary h2 svg { font-size: 1rem; padding: 4px; }
+  .account-summary small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .account-privacy > span { display: none; }
+  .account-privacy { margin: 3px 0 6px; }
+  .accounts-nav { margin-bottom: 14px; }
+  .accounts-nav a { flex-direction: column; font-size: .76rem; gap: 5px; padding-inline: 2px; }
+  .accounts-panel-heading h2 { font-size: 1.38rem; }
+  .accounts-page .record-tools > .MuiFormControl-root:first-child { flex-basis: 145px; }
+  .accounts-page .record-tools > .MuiFormControl-root { max-width: none; }
+  .account-tile, .account-debt { padding: 13px 12px 8px; }
+  .account-debt .account-identity { gap: 8px; }
+  .account-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .accounts-page .credit-card-figures > .account-value { padding: 12px; }
+  .account-line { gap: 7px; }
+  .account-line .account-symbol { width: 34px; height: 34px; }
+  .account-line > span:not(.account-symbol) { flex-basis: 80px; }
+  .account-line > strong { font-size: .86rem; }
+  .account-debt .bill-status { max-width: 80px; text-align: center; }
+}
+@container (max-width: 380px) {
+  .account-summary h2 svg { display: none; }
+  .account-summary article { padding: 11px; }
+  .account-summary strong { font-size: 1.1rem; }
+  .account-debt .account-symbol { display: none; }
+  .accounts-panel-heading .accounts-buttons { gap: 4px; }
+  .accounts-panel .accounts-buttons .MuiButton-root { padding-inline: 6px; font-size: .8rem; }
+  .account-tile footer .MuiButton-endIcon { display: none; }
+  .accounts-page .record-tools > .MuiFormControl-root:first-child { flex-basis: 130px; }
+  .accounts-page .record-tools > .MuiButton-outlined { padding-inline: 9px; }
+}
+@media (max-width: 480px) {
+  .account-dialog .MuiDialog-paper { margin: 14px; width: calc(100% - 28px); }
+}

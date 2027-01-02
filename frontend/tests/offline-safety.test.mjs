@@ -153,3 +153,49 @@ test('PIN unlock expires and cannot carry over to another login or PIN', async (
     assert.equal(pin.isPinUnlocked('first'), false);
   } finally { Date.now = originalNow; }
 });
+
+
+test('public shell precaches install icons and serves the offline dashboard without saving data', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../public/manifest.webmanifest', import.meta.url), 'utf8'));
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.start_url, '/dashboard');
+  const events = {};
+  let assets;
+  vm.runInNewContext(workerSource, {
+    URL,
+    self: { location: { origin: 'https://spendsmart.test' }, skipWaiting() {},
+      addEventListener(name, handle) { events[name] = handle; } },
+    caches: { open: async () => ({ addAll: files => { assets = files; } }), match: async url => url },
+    fetch: async () => { throw new Error('offline'); },
+  });
+  let work;
+  events.install({ waitUntil(promise) { work = promise; } });
+  await work;
+  assert.ok(!assets.some(path => path.startsWith('/api')));
+  assert.ok(manifest.icons.some(icon => icon.purpose === 'maskable'));
+  for (const icon of manifest.icons) {
+    assert.ok(assets.includes(icon.src));
+    const bytes = await readFile(new URL('../public' + icon.src, import.meta.url));
+    assert.equal(bytes.readUInt32BE(16) + 'x' + bytes.readUInt32BE(20), icon.sizes);
+  }
+  events.fetch({ request: { method: 'GET', url: 'https://spendsmart.test/dashboard/planned', mode: 'navigate' },
+    respondWith(promise) { work = promise; } });
+  assert.equal(await work, '/index.html');
+});
+
+test('install prompt is captured early and can only be used once', async () => {
+  const original = globalThis.window;
+  const handlers = {};
+  try {
+    globalThis.window = { addEventListener(name, listener) { handlers[name] = listener; }, dispatchEvent() {} };
+    const install = await import('../src/install.js');
+    let prompts = 0;
+    handlers.beforeinstallprompt({ preventDefault() {}, prompt: () => { prompts++; }, userChoice: Promise.resolve({ outcome: 'accepted' }) });
+    assert.equal(install.canInstall(), true);
+    assert.equal(await install.install(), true);
+    assert.equal(await install.install(), false);
+    assert.equal(prompts, 1);
+    handlers.appinstalled();
+    assert.equal(install.standalone(), true);
+  } finally { globalThis.window = original; }
+});

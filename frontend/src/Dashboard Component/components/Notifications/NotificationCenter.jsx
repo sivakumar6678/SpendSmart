@@ -38,7 +38,7 @@ export default function NotificationCenter() {
     <section className="ledger-panel">
       {!notifications.length && <p>No notifications yet.</p>}
       <RecordList label="notifications" rows={notifications}
-        text={n => [n.message, n.type.replaceAll('_', ' ')]} group={n => n.read ? 'Read' : 'Unread'} date={n => n.created_at}>
+        text={n => [n.message, n.type.replaceAll('_', ' ')]} group={n => n.read ? 'Read' : 'Unread'} filterLabel="Read status" date={n => n.created_at}>
         {page => <List>{page.map(n => <ListItem divider key={n.id} sx={{ flexWrap: 'wrap', gap: 1 }}>
           <ListItemIcon>{getNotificationIcon(n.type)}</ListItemIcon>
           <ListItemText primary={n.message} primaryTypographyProps={{ fontWeight: n.read ? 400 : 700 }}
